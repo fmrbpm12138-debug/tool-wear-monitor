@@ -1,0 +1,79 @@
+{
+  "dataset": {
+    "rows": 945,
+    "cutters": [
+      "c1",
+      "c4",
+      "c6"
+    ],
+    "cuts_per_cutter": {
+      "c1": 315,
+      "c4": 315,
+      "c6": 315
+    },
+    "wear_min_um": 31.41635516,
+    "wear_max_um": 234.7159485,
+    "feature_count": 12
+  },
+  "validation": {
+    "gradient_boosting": {
+      "overall": {
+        "mae_um": 14.199943711161877,
+        "rmse_um": 19.327904480089323,
+        "r2": 0.7781242912066584,
+        "stage_accuracy": 0.8063492063492064
+      },
+      "folds": {
+        "c1": {
+          "mae_um": 13.038390700796437,
+          "rmse_um": 15.838646175733224,
+          "r2": 0.6748402034342172,
+          "stage_accuracy": 0.8571428571428571
+        },
+        "c4": {
+          "mae_um": 13.273837771059773,
+          "rmse_um": 16.749703823042395,
+          "r2": 0.8110780860987834,
+          "stage_accuracy": 0.7523809523809524
+        },
+        "c6": {
+          "mae_um": 16.28760266162942,
+          "rmse_um": 24.275262798467526,
+          "r2": 0.7299020251380505,
+          "stage_accuracy": 0.8095238095238095
+        }
+      }
+    },
+    "random_forest": {
+      "overall": {
+        "mae_um": 16.8604824233972,
+        "rmse_um": 20.188882485935174,
+        "r2": 0.7579167301575069,
+        "stage_accuracy": 0.8063492063492064
+      },
+      "folds": {
+        "c1": {
+          "mae_um": 14.543581448842907,
+          "rmse_um": 16.70032917722224,
+          "r2": 0.6384979269886378,
+          "stage_accuracy": 0.8761904761904762
+        },
+        "c4": {
+          "mae_um": 14.500723753315553,
+          "rmse_um": 18.082123726467024,
+          "r2": 0.7798255370405537,
+          "stage_accuracy": 0.7523809523809524
+        },
+        "c6": {
+          "mae_um": 21.537142068033145,
+          "rmse_um": 24.837647533650564,
+          "r2": 0.7172423476478975,
+          "stage_accuracy": 0.7904761904761904
+        }
+      }
+    }
+  },
+  "selected_model": "gradient_boosting",
+  "model_path": "C:\\Users\\GGG\\Desktop\\基于多源异构数据融合的刀具磨损状态监测与可视化系统研发\\tool_wear_monitor_v01\\tool_wear_monitor_v01\\models\\phm2010_wear_regressor.joblib",
+  "validation_protocol": "Leave-one-cutter-out cross-validation; cut is metadata, not a model feature."
+}

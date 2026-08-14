@@ -1,0 +1,17 @@
+# Python 3.9-compatible Gradio line; Gradio 5 requires Python 3.10+.
+gradio>=4.44,<5.0
+# Gradio 4 imports HfFolder, which was removed in huggingface-hub 1.x.
+huggingface-hub>=0.19,<1.0
+# Pydantic 2.11+ emits boolean additionalProperties schemas that Gradio 4.44
+# cannot parse when it builds the API metadata for the landing page.
+pydantic>=2.0,<2.11
+# Gradio 4.44 calls Starlette's pre-1.0 TemplateResponse signature.
+fastapi>=0.112,<0.113
+starlette>=0.37,<0.39
+# The scientific stack used by this project currently ships wheels built
+# against the NumPy 1.x ABI on the supported Windows/Python 3.9 setup.
+numpy>=1.26,<2.0
+pandas>=2.0
+scipy>=1.11
+scikit-learn>=1.4
+plotly>=5.20

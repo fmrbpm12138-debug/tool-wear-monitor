@@ -1,0 +1,159 @@
+# 刀具磨损 AI 监测系统 V1.0
+
+## 1. 当前完成状态
+
+系统已经使用 PHM2010 真实刀具磨损数据完成以下闭环：
+
+- 真实数据读取与审计
+- 跨刀具训练和验证
+- 模型比较与持久化
+- 单刀次磨损量与阶段推理
+- 全生命周期真实值/预测值趋势
+- 模型特征重要性
+- Gradio 可视化系统
+
+主链路：
+
+`PHM2010真实数据 → 传感器特征 → 留一刀具验证 → 模型选择 → 模型保存 → AI推理 → 可视化`
+
+## 2. 真实数据与验证
+
+- 数据集：PHM2010 CNC 铣削刀具磨损任务。
+- 数据规模：`c1/c4/c6` 三把训练刀具，每把 315 次切削，共 945 个真实样本。
+- 输入：12 个从切削力和振动信号提取的统计特征。
+- 标签：每次切削的最大后刀面磨损，单位 μm。
+- 验证：留一刀具交叉验证，不把同一把刀随机拆到训练和测试中。
+- 防泄漏：`cut` 只用于趋势展示，不作为模型输入。
+
+当前结果：Gradient Boosting 总体 MAE `14.19 μm`，RMSE `19.33 μm`，R² `0.778`，阶段准确率 `80.6%`。
+
+## 3. 一键运行
+
+当前项目按 Python 3.9 兼容环境维护。请先确认 `python --version` 为 3.9.x；依赖文件已将 Gradio 固定在兼容 Python 3.9 的 4.x，并将 NumPy 限制在 1.x，避免科学计算库二进制不兼容。
+
+Windows：
+
+```bat
+run_windows.bat
+```
+
+手动运行：
+
+```bash
+pip install -r requirements.txt
+python scripts/train_phm2010.py
+python -m unittest discover -s tests -v
+python app.py
+```
+
+浏览器访问 Gradio 输出的本地地址。首页是 PHM2010 真实模型监测，第二个标签页保留同步 CSV 波形诊断。
+
+## 4. 原始 CSV 输入格式
+
+一个同步 CSV，至少包含：
+
+- `timestamp`：秒
+- `force`：切削力
+- `vibration`：振动
+- `ae`：声发射
+
+可选：
+
+- `vb`：后刀面磨损宽度
+- `wear_stage`：磨损阶段
+
+内置 `data/demo_multisensor.csv` 只是界面测试用合成数据，不代表真实加工物理过程。
+
+## 5. 关键产物
+
+- `data/phm2010/train_features.csv`：真实特征与磨损标签。
+- `data/phm2010/SOURCE.md`：数据来源和约束。
+- `models/phm2010_wear_regressor.joblib`：最终模型包。
+- `reports/phm2010_metrics.json`：候选模型和逐刀具指标。
+- `reports/phm2010_loco_predictions.csv`：跨刀具验证预测。
+- `scripts/train_phm2010.py`：一键训练脚本。
+
+## 6. 项目目录
+
+```text
+tool_wear_monitor_v01/
+├── app.py
+├── data/
+│   └── demo_multisensor.csv
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── CODE_READING_CHECKLIST.md
+│   ├── DATA_INTERFACE.md
+│   └── REVIEW_AND_ROADMAP.md
+├── models/
+├── scripts/
+│   └── generate_demo_data.py
+├── src/
+│   ├── data_loader.py
+│   ├── preprocessing.py
+│   ├── feature_extraction.py
+│   ├── fusion.py
+│   ├── model.py
+│   └── utils.py
+├── tests/
+│   └── test_pipeline.py
+├── requirements.txt
+└── README.md
+```
+
+## 7. 安装与启动
+
+```bash
+pip install -r requirements.txt
+python scripts/generate_demo_data.py
+python app.py
+```
+
+浏览器会打开 Gradio 页面。若不上传文件，会自动使用内置示例数据。
+
+## 8. 每个模块现在负责什么
+
+| 文件 | 输入 | 输出 | 当前作用 |
+|---|---|---|---|
+| `data_loader.py` | CSV路径 | DataFrame | 同步 CSV 诊断接口 |
+| `preprocessing.py` | DataFrame | 处理后DataFrame | 窗口、滤波与归一化 |
+| `feature_extraction.py` | 一个时间窗口 | 特征表 | CSV 诊断特征提取 |
+| `fusion.py` | 多个特征表 | 融合特征 | CSV 诊断特征拼接 |
+| `phm2010.py` | PHM2010特征CSV | 校验后的真实数据 | 数据接口和阶段定义 |
+| `training.py` | 真实特征与标签 | 模型、指标和预测 | 跨刀具训练评估 |
+| `model.py` | 特征表+模型包 | 磨损预测 | 模型加载与推理 |
+| `app.py` | 数据+参数 | 波形+特征+结果 | 软件入口 |
+
+## 9. 当前验收
+
+- [x] 软件有明确目录结构
+- [x] 有统一的多传感器数据格式
+- [x] 能载入同步 CSV
+- [x] 能选择时间窗口
+- [x] 能显示 Force / Vibration / AE 波形
+- [x] 有预处理、特征、融合、模型模块接口
+- [x] 有 README 和架构说明
+- [x] 有输入校验、原始/处理后波形对比和基础测试
+- [x] 有时域与频域特征、三路特征级拼接
+- [x] 接入 PHM2010 真实数据并训练可复现 Baseline
+- [x] 完成留一刀具验证、模型保存与界面推理
+- [x] 展示真实趋势、预测趋势、指标和特征重要性
+
+## 10. 运行测试
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## 11. 你必须真正学会的内容
+
+不要背代码。关闭源码后，能回答：
+
+1. `DataFrame` 里每一行代表什么？
+2. 为什么必须有 `timestamp`？
+3. 为什么第一版假设三路信号已经同步？这个假设以后可能在哪里出问题？
+4. `slice_window()` 的输入和输出是什么？
+5. 为什么预处理必须放在特征提取之前？
+6. `extract_basic_features()` 为什么按“一个窗口”提特征？
+7. 为什么现在的 `placeholder_prediction()` 不能算科研模型？
+8. 以后真正的多模态融合模块应该替换/扩展哪里？

@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from src.model import load_model_artifact, predict_phm2010
+from src.phm2010 import (
+    FEATURE_COLUMNS,
+    FEATURE_LABELS,
+    FIELD_LABELS,
+    build_wear_projection,
+    load_phm2010_features,
+)
+
+
+class PHM2010AITests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(__file__).resolve().parents[1]
+        cls.data = load_phm2010_features(cls.root / "data" / "phm2010" / "train_features.csv")
+        cls.artifact = load_model_artifact(cls.root / "models" / "phm2010_wear_regressor.joblib")
+        cls.metrics = json.loads((cls.root / "reports" / "phm2010_metrics.json").read_text(encoding="utf-8"))
+
+    def test_real_dataset_shape_and_groups(self):
+        self.assertEqual(self.data.shape[0], 945)
+        self.assertEqual(self.data["cutter"].value_counts().to_dict(), {"c1": 315, "c4": 315, "c6": 315})
+        self.assertEqual(len(FEATURE_COLUMNS), 12)
+        self.assertTrue(np.isfinite(self.data[FEATURE_COLUMNS].to_numpy()).all())
+
+    def test_artifact_and_prediction(self):
+        self.assertEqual(self.artifact["feature_columns"], FEATURE_COLUMNS)
+        result = predict_phm2010(self.data.iloc[[0]], self.artifact)
+        self.assertTrue(np.isfinite(result["wear_um"]))
+        self.assertIn(result["wear_stage"], {"初期磨损", "正常磨损", "急剧磨损"})
+
+    def test_all_display_fields_have_chinese_labels(self):
+        self.assertEqual(set(FEATURE_LABELS), set(FEATURE_COLUMNS))
+        self.assertEqual(FIELD_LABELS["cutter"], "刀具编号")
+        self.assertEqual(FIELD_LABELS["cut"], "切削次数")
+        self.assertEqual(FIELD_LABELS["max_wear"], "真实最大磨损（μm）")
+
+    def test_cross_cutter_validation_quality(self):
+        selected = self.metrics["selected_model"]
+        overall = self.metrics["validation"][selected]["overall"]
+        self.assertLess(overall["mae_um"], 20.0)
+        self.assertGreater(overall["r2"], 0.70)
+        self.assertGreater(overall["stage_accuracy"], 0.75)
+
+    def test_projection_reaches_rapid_wear_for_c1(self):
+        c1 = self.data[self.data["cutter"] == "c1"]
+        projection, info = build_wear_projection(c1)
+        self.assertEqual(int(projection["cut"].max()), 600)
+        self.assertGreater(float(projection["projected_wear_um"].iloc[-1]), 200.0)
+        self.assertGreater(info["threshold_cut"], 315)
+        self.assertLessEqual(info["threshold_cut"], 600)
+
+
+if __name__ == "__main__":
+    unittest.main()
