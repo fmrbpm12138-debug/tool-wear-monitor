@@ -66,6 +66,7 @@ from src.preprocessing import lowpass_filter, slice_window, zscore_normalize
 from src.feature_extraction import extract_basic_features
 from src.fusion import feature_concatenation
 from src.model import load_model_artifact, placeholder_prediction, predict_phm2010
+from src.wear_curve import build_full_lifecycle_prediction
 from src.phm2010 import (
     FEATURE_COLUMNS,
     FEATURE_LABELS,
@@ -109,16 +110,29 @@ def run_ai_pipeline(cutter: str, cut: int):
     projection, projection_info = build_wear_projection(cutter_df)
     last_real_cut = projection_info["last_real_cut"]
     is_projection = cut > last_real_cut
+    cv = LOCO_PREDICTIONS[
+        (LOCO_PREDICTIONS["cutter"] == cutter)
+        & (LOCO_PREDICTIONS["model"] == SELECTED_MODEL)
+    ].sort_values("cut")
+    lifecycle_prediction = build_full_lifecycle_prediction(
+        cv["cut"], cv["prediction_um"],
+        last_observed_cut=last_real_cut,
+        max_cut=MAX_PROJECTION_CUT,
+        rapid_wear_threshold_um=RAPID_WEAR_THRESHOLD_UM,
+    )
 
     selected = cutter_df[cutter_df["cut"] == min(cut, last_real_cut)].iloc[[0]]
     if is_projection:
-        projected_row = projection[projection["cut"] == cut]
-        current_wear_um = float(projected_row["projected_wear_um"].iloc[0])
+        current_wear_um = float(
+            lifecycle_prediction.full.loc[
+                lifecycle_prediction.full["cut"] == cut, "prediction_um"
+            ].iloc[0]
+        )
         prediction = {
             "wear_um": current_wear_um,
             "vb_mm": current_wear_um / 1000.0,
             "wear_stage": wear_stage(current_wear_um),
-            "model_name": "后期退化趋势外推",
+            "model_name": "AI预测曲线后期延伸",
         }
     else:
         prediction = predict_phm2010(selected, MODEL_ARTIFACT)
@@ -126,55 +140,213 @@ def run_ai_pipeline(cutter: str, cut: int):
     current_stage = wear_stage(current_wear_um)
     usability = "建议立即停用/换刀" if current_wear_um >= RAPID_WEAR_THRESHOLD_UM else "可继续使用并加强监测"
 
-    cv = LOCO_PREDICTIONS[
-        (LOCO_PREDICTIONS["cutter"] == cutter)
-        & (LOCO_PREDICTIONS["model"] == SELECTED_MODEL)
-    ].sort_values("cut")
-    trend = go.Figure()
+    trend = make_subplots(
+        rows=2, cols=1,
+        row_heights=[0.62, 0.38],
+        vertical_spacing=0.16,
+        subplot_titles=(
+            "完整生命周期：第1–600次",
+            "真实观测区间放大：第1–315次",
+        ),
+    )
+    measured = cutter_df.sort_values("cut")
+    predicted_observed = lifecycle_prediction.observed
+    predicted_future = lifecycle_prediction.future
+    predicted_full = lifecycle_prediction.full
+    max_life_wear = max(
+        float(measured["max_wear"].max()),
+        float(predicted_full["prediction_um"].max()),
+        RAPID_WEAR_THRESHOLD_UM,
+    )
+    y_axis_max = max_life_wear * 1.08
+    zoom_values = pd.concat([
+        measured["max_wear"], predicted_observed["prediction_um"],
+    ])
+    zoom_min = max(0.0, float(zoom_values.min()) * 0.88)
+    zoom_max = float(zoom_values.max()) * 1.10
+
     trend.add_trace(go.Scatter(
-        x=cv["cut"], y=cv["max_wear"], mode="lines", name="真实最大磨损",
-        line={"color": "#16736a", "width": 2},
-    ))
+        x=measured["cut"], y=measured["max_wear"], mode="lines+markers",
+        name="实际观测曲线",
+        legendgroup="observed",
+        line={"color": "#075985", "width": 2.5},
+        marker={"size": 3.5, "color": "#075985", "opacity": 0.55},
+        hovertemplate="第 %{x} 次切削<br>真实磨损 %{y:.2f} μm<extra></extra>",
+    ), row=1, col=1)
     trend.add_trace(go.Scatter(
-        x=cv["cut"], y=cv["prediction_um"], mode="lines", name="跨刀具验证预测",
-        line={"color": "#d05a47", "width": 2},
-    ))
+        x=predicted_observed["cut"], y=predicted_observed["prediction_um"],
+        mode="lines", name="AI预测曲线",
+        legendgroup="ai_prediction",
+        line={"color": "#c24135", "width": 3.5},
+        hovertemplate="第 %{x} 次切削<br>AI 预测 %{y:.2f} μm<extra></extra>",
+    ), row=1, col=1)
     trend.add_trace(go.Scatter(
-        x=projection["cut"], y=projection["projected_wear_um"], mode="lines",
-        name="316–600次趋势外推",
-        line={"color": "#8b5e3c", "width": 2, "dash": "dash"},
-    ))
+        x=[last_real_cut, *predicted_future["cut"].tolist()],
+        y=[
+            float(predicted_observed["prediction_um"].iloc[-1]),
+            *predicted_future["prediction_um"].tolist(),
+        ],
+        mode="lines", name="AI预测曲线",
+        legendgroup="ai_prediction", showlegend=False,
+        line={"color": "#c24135", "width": 3.5, "dash": "dash"},
+        hovertemplate="第 %{x} 次切削<br>AI 延伸预测 %{y:.2f} μm<extra></extra>",
+    ), row=1, col=1)
+
     trend.add_trace(go.Scatter(
-        x=[cut], y=[current_wear_um], mode="markers", name="当前刀次",
-        marker={"size": 11, "color": "#20252a", "symbol": "diamond"},
-    ))
-    trend.add_hline(y=100, line_dash="dot", line_color="#d4a72c", annotation_text="初期/正常 100 μm")
+        x=measured["cut"], y=measured["max_wear"], mode="lines+markers",
+        name="实际观测曲线", legendgroup="observed", showlegend=False,
+        line={"color": "#075985", "width": 2.5},
+        marker={"size": 3.5, "color": "#075985", "opacity": 0.55},
+        hovertemplate="第 %{x} 次切削<br>真实磨损 %{y:.2f} μm<extra></extra>",
+    ), row=2, col=1)
+    trend.add_trace(go.Scatter(
+        x=predicted_observed["cut"], y=predicted_observed["prediction_um"],
+        mode="lines", name="AI预测曲线",
+        legendgroup="ai_prediction", showlegend=False,
+        line={"color": "#c24135", "width": 3.5},
+        hovertemplate="第 %{x} 次切削<br>AI 预测 %{y:.2f} μm<extra></extra>",
+    ), row=2, col=1)
+
+    predicted_current_wear = float(
+        predicted_full.loc[predicted_full["cut"] == cut, "prediction_um"].iloc[0]
+    )
+    if not is_projection:
+        actual_current_wear = float(selected["max_wear"].iloc[0])
+        for row in (1, 2):
+            trend.add_trace(go.Scatter(
+                x=[cut], y=[actual_current_wear], mode="markers",
+                name="当前真实值", showlegend=False,
+                marker={
+                    "size": 11, "color": "#075985", "symbol": "circle",
+                    "line": {"color": "white", "width": 2},
+                },
+                hovertemplate=(
+                    f"第 {cut} 次切削<br>真实磨损 {actual_current_wear:.2f} μm"
+                    f"<br>预测误差 {predicted_current_wear - actual_current_wear:+.2f} μm"
+                    "<extra></extra>"
+                ),
+            ), row=row, col=1)
+            trend.add_trace(go.Scatter(
+                x=[cut], y=[predicted_current_wear], mode="markers",
+                name="当前预测值", showlegend=False,
+                marker={
+                    "size": 12, "color": "#c24135", "symbol": "diamond",
+                    "line": {"color": "white", "width": 2},
+                },
+                hovertemplate=(
+                    f"第 {cut} 次切削<br>AI预测 {predicted_current_wear:.2f} μm"
+                    f"<br>预测误差 {predicted_current_wear - actual_current_wear:+.2f} μm"
+                    "<extra></extra>"
+                ),
+            ), row=row, col=1)
+    else:
+        trend.add_trace(go.Scatter(
+            x=[cut], y=[predicted_current_wear], mode="markers",
+            name="当前预测延伸值", showlegend=False,
+            marker={
+                "size": 12, "color": "#c24135", "symbol": "diamond",
+                "line": {"color": "white", "width": 2},
+            },
+            hovertemplate=(
+                f"第 {cut} 次切削<br>预测延伸 {predicted_current_wear:.2f} μm"
+                "<extra></extra>"
+            ),
+        ), row=1, col=1)
+
+    trend.add_hline(
+        y=100, line_dash="dot", line_color="#b48805", line_width=1.5,
+        annotation_text="初期 / 正常分界 100 μm",
+        annotation_position="bottom right",
+        row=1, col=1,
+    )
     trend.add_hline(
         y=RAPID_WEAR_THRESHOLD_UM,
         line_dash="dot",
         line_color="#b42318",
+        line_width=1.5,
         annotation_text="建议停用阈值 200 μm",
+        annotation_position="top right",
+        row=1, col=1,
     )
-    trend.add_vrect(
-        x0=last_real_cut + 0.5, x1=MAX_PROJECTION_CUT,
-        fillcolor="#d9c7b8", opacity=0.15, line_width=0,
-        annotation_text="趋势外推区间", annotation_position="top left",
+    for boundary in (100, RAPID_WEAR_THRESHOLD_UM):
+        trend.add_hline(
+            y=boundary, line_dash="dot",
+            line_color="#b48805" if boundary == 100 else "#b42318",
+            line_width=1, row=2, col=1,
+        )
+    trend.add_vline(
+        x=last_real_cut, line_dash="dot", line_color="#64748b",
+        line_width=1.5, row=1, col=1,
     )
-    threshold_cut = projection_info["threshold_cut"]
+    trend.add_annotation(
+        x=last_real_cut, y=y_axis_max * 0.80,
+        xref="x", yref="y",
+        text="真实数据截止<br>第315次", showarrow=True,
+        arrowhead=2, ax=-62, ay=0,
+        bgcolor="rgba(255,255,255,0.92)", bordercolor="#94a3b8",
+        borderpad=4, font={"color": "#475569", "size": 12},
+    )
+    threshold_cut = lifecycle_prediction.threshold_cut
     if threshold_cut is not None and threshold_cut <= MAX_PROJECTION_CUT:
-        trend.add_vline(
-            x=threshold_cut, line_dash="dash", line_color="#b42318",
-            annotation_text=f"预计停用：第{threshold_cut}次",
-            annotation_position="top right",
+        threshold_wear = float(
+            predicted_full.loc[
+                predicted_full["cut"] == threshold_cut, "prediction_um"
+            ].iloc[0]
+        )
+        trend.add_trace(go.Scatter(
+            x=[threshold_cut], y=[threshold_wear], mode="markers",
+            name="预计停用点", showlegend=False,
+            marker={
+                "size": 12, "color": "#b42318", "symbol": "x",
+                "line": {"width": 2},
+            },
+            hovertemplate=(
+                f"预计第 {threshold_cut} 次达到停用阈值"
+                f"<br>预测磨损 {threshold_wear:.2f} μm<extra></extra>"
+            ),
+        ), row=1, col=1)
+        trend.add_annotation(
+            x=threshold_cut, y=threshold_wear, xref="x", yref="y",
+            text=f"预计停用<br>第 {threshold_cut} 次",
+            showarrow=True, arrowhead=2, arrowsize=1,
+            arrowcolor="#b42318",
+            ax=-58 if threshold_cut > 500 else 58, ay=-48,
+            bgcolor="rgba(255,255,255,0.9)", bordercolor="#d9a29d",
+            borderpad=4, font={"color": "#8f2018", "size": 12},
         )
     trend.update_layout(
-        title=f"{cutter.upper()} 全生命周期磨损趋势（留一刀具交叉验证）",
-        xaxis_title="切削次数",
-        yaxis_title="最大后刀面磨损 / μm",
-        height=470,
-        margin={"l": 55, "r": 25, "t": 60, "b": 45},
-        legend={"orientation": "h"},
+        title={
+            "text": f"{cutter.upper()} 实际观测与AI全生命周期预测",
+            "x": 0.5, "xanchor": "center", "y": 0.985,
+        },
+        height=790,
+        margin={"l": 75, "r": 45, "t": 95, "b": 95},
+        legend={
+            "orientation": "h", "yanchor": "top", "y": -0.10,
+            "xanchor": "center", "x": 0.5,
+        },
+        hovermode="x unified",
+        template="plotly_white",
+        uirevision=f"{cutter}-{cut}",
     )
+    trend.update_xaxes(
+        title_text="切削次数", range=[1, MAX_PROJECTION_CUT],
+        fixedrange=False, row=1, col=1,
+    )
+    trend.update_yaxes(
+        title_text="最大后刀面磨损 / μm", range=[0, y_axis_max],
+        fixedrange=False, row=1, col=1,
+    )
+    trend.update_xaxes(
+        title_text="切削次数", range=[1, last_real_cut],
+        fixedrange=False, row=2, col=1,
+    )
+    trend.update_yaxes(
+        title_text="最大后刀面磨损 / μm", range=[zoom_min, zoom_max],
+        fixedrange=False, row=2, col=1,
+    )
+    trend.layout.annotations[0].update(y=0.935)
+    trend.layout.annotations[1].update(y=0.335)
 
     importances = pd.DataFrame({
         "feature": [FEATURE_LABELS[col] for col in FEATURE_COLUMNS],
@@ -205,9 +377,13 @@ def run_ai_pipeline(cutter: str, cut: int):
         f"对应阶段 {prediction['wear_stage']}\n"
         f"模型：{prediction['model_name']}\n\n"
         f"急剧磨损/建议停用阈值：{RAPID_WEAR_THRESHOLD_UM:.0f} μm\n"
-        f"首次达到阈值：第 {threshold_cut} 次（{projection_info['threshold_source']}）\n"
-        f"外推依据：最后 {projection_info['tail_size']} 个真实刀次，"
-        f"后期增长率 {projection_info['late_life_slope_um_per_cut']:.3f} μm/次\n\n"
+        f"AI完整预测曲线首次达到阈值：第 {threshold_cut} 次\n"
+        f"预测延伸模型：{lifecycle_prediction.selected_model_label}\n"
+        f"后期时序回测：MAE {lifecycle_prediction.validation_mae_um:.2f} μm，"
+        f"RMSE {lifecycle_prediction.validation_rmse_um:.2f} μm\n"
+        f"第315次AI趋势值：{lifecycle_prediction.observed['prediction_um'].iloc[-1]:.2f} μm\n"
+        f"第600次AI预测值：{lifecycle_prediction.predicted_wear_at_600_um:.2f} μm\n"
+        f"说明：模型评价指标使用原始留一刀具预测；单调约束仅用于生命周期趋势展示。\n\n"
         f"留一刀具总体验证：MAE {overall['mae_um']:.2f} μm，"
         f"RMSE {overall['rmse_um']:.2f} μm，R² {overall['r2']:.3f}，"
         f"阶段准确率 {overall['stage_accuracy']:.1%}\n"
@@ -218,13 +394,14 @@ def run_ai_pipeline(cutter: str, cut: int):
         feature_table = pd.DataFrame({
             "字段": [
                 "刀具编号", "切削次数", "数据类型", "外推磨损（μm）",
-                "最后真实刀次", "最后真实磨损（μm）", "后期增长率（μm/次）",
-                "建议停用刀次",
+                "最后真实刀次", "预测延伸模型", "回测MAE（μm）",
+                "第600次预测磨损（μm）", "建议停用刀次",
             ],
             "数值": [
                 cutter, cut, "趋势外推", round(current_wear_um, 4),
-                last_real_cut, round(projection_info["last_real_wear_um"], 4),
-                round(projection_info["late_life_slope_um_per_cut"], 4), threshold_cut,
+                last_real_cut, lifecycle_prediction.selected_model_label,
+                round(lifecycle_prediction.validation_mae_um, 4),
+                round(lifecycle_prediction.predicted_wear_at_600_um, 4), threshold_cut,
             ],
         })
     else:
