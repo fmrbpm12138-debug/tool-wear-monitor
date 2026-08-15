@@ -65,8 +65,10 @@ from src.data_loader import load_multisensor_csv, summarize_data
 from src.preprocessing import lowpass_filter, slice_window, zscore_normalize
 from src.feature_extraction import extract_basic_features
 from src.fusion import feature_concatenation
-from src.model import load_model_artifact, placeholder_prediction, predict_phm2010
+from src.model import load_model_artifact, predict_phm2010
+from src.phm2010_features import extract_phm2010_features
 from src.wear_curve import build_full_lifecycle_prediction
+from src.remaining_life import estimate_remaining_life
 from src.phm2010 import (
     FEATURE_COLUMNS,
     FEATURE_LABELS,
@@ -98,6 +100,36 @@ def _read_input(file_obj):
 
 
 SIGNAL_LABELS = {"force": "切削力", "vibration": "振动", "ae": "声发射"}
+
+_BASIC_STAT_LABELS = {
+    "mean": "均值", "std": "标准差", "rms": "均方根", "peak": "峰值",
+    "ptp": "峰峰值", "skew": "偏度", "kurtosis": "峭度",
+    "dominant_freq_hz": "主频(Hz)", "spectral_energy": "谱能量",
+}
+# 27 维基础特征的中文标签（按通道分组：切削力-* / 振动-* / 声发射-*）
+BASIC_FEATURE_LABELS = {
+    f"{col}_{stat}": f"{label}-{stat_label}"
+    for col, label in SIGNAL_LABELS.items()
+    for stat, stat_label in _BASIC_STAT_LABELS.items()
+}
+
+
+def _stage_comparison_note(prediction: dict) -> str:
+    """磨损阶段对照：分类器(ExtraTrees) vs 阈值规则（含留一验证准确率）。"""
+    classifier_stage = prediction.get("stage_classifier_prediction")
+    if not classifier_stage:
+        return ""
+    stage_accuracy = MODEL_ARTIFACT.get("stage_accuracy", {})
+    thr_acc = stage_accuracy.get("threshold_rule")
+    clf_acc = stage_accuracy.get("classifier")
+    thr = f"{thr_acc:.1%}" if thr_acc is not None else "—"
+    clf = f"{clf_acc:.1%}" if clf_acc is not None else "—"
+    deployed = "分类器(ExtraTrees)" if prediction.get("stage_source") == "classifier" else "阈值规则"
+    return (
+        f"磨损阶段对照：阈值规则={prediction['wear_stage']}（留一验证 {thr}）｜"
+        f"分类器(ExtraTrees)={classifier_stage}（留一验证 {clf}）\n"
+        f"当前采用：{deployed}（验证准确率更高者）\n"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -409,11 +441,17 @@ def run_ai_pipeline(cutter: str, cut: int):
         prediction = predict_phm2010(selected, MODEL_ARTIFACT)
         current_wear_um = float(selected["max_wear"].iloc[0])
     current_stage = wear_stage(current_wear_um)
+    stage_note = (
+        ""
+        if is_projection
+        else _stage_comparison_note(prediction)
+    )
     usability = "建议立即停用/换刀" if current_wear_um >= RAPID_WEAR_THRESHOLD_UM else "可继续使用并加强监测"
 
     measured = cutter_df.sort_values("cut")
     predicted_full = lifecycle_prediction.full
     threshold_cut = lifecycle_prediction.threshold_cut
+    rul = estimate_remaining_life(lifecycle_prediction, cut)
     predicted_current_wear = float(
         predicted_full.loc[predicted_full["cut"] == cut, "prediction_um"].iloc[0]
     )
@@ -453,18 +491,24 @@ def run_ai_pipeline(cutter: str, cut: int):
         f"数据类型：{'316–600次趋势外推' if is_projection else 'PHM2010真实测量样本'}\n"
         f"当前磨损：{current_wear_um:.2f} μm ({current_wear_um / 1000:.4f} mm)\n"
         f"当前磨损阶段：{current_stage}\n"
+        f"{stage_note}"
         f"使用建议：{usability}\n"
         f"AI/趋势估计：{prediction['wear_um']:.2f} μm ({prediction['vb_mm']:.4f} mm)，"
         f"对应阶段 {prediction['wear_stage']}\n"
         f"模型：{prediction['model_name']}\n\n"
         f"急剧磨损/建议停用阈值：{RAPID_WEAR_THRESHOLD_UM:.0f} μm\n"
         f"AI完整预测曲线首次达到阈值：第 {threshold_cut} 次\n"
+        f"预计剩余可切削次数：{rul['remaining_cuts']} 次"
+        f"（三模型停用点区间 "
+        f"{rul['interval'][0] if rul['interval'][0] is not None else '—'}"
+        f"–{rul['interval'][1] if rul['interval'][1] is not None else '—'} 次）\n"
         f"预测延伸模型：{lifecycle_prediction.selected_model_label}\n"
         f"后期时序回测：MAE {lifecycle_prediction.validation_mae_um:.2f} μm，"
         f"RMSE {lifecycle_prediction.validation_rmse_um:.2f} μm\n"
         f"第315次AI趋势值：{lifecycle_prediction.observed['prediction_um'].iloc[-1]:.2f} μm\n"
         f"第600次AI预测值：{lifecycle_prediction.predicted_wear_at_600_um:.2f} μm\n"
-        f"说明：模型评价指标使用原始留一刀具预测；单调约束仅用于生命周期趋势展示。\n\n"
+        f"说明：模型评价指标使用原始留一刀具预测；单调约束仅用于生命周期趋势展示；"
+        f"模型输入特征不包含声发射(AE)通道。\n\n"
         f"留一刀具总体验证：MAE {overall['mae_um']:.2f} μm，"
         f"RMSE {overall['rmse_um']:.2f} μm，R² {overall['r2']:.3f}，"
         f"阶段准确率 {overall['stage_accuracy']:.1%}\n"
@@ -547,7 +591,15 @@ def run_pipeline(file_obj, start_s, end_s, normalize, apply_filter, cutoff_hz):
 
     sensor_features = [extract_basic_features(processed, columns=[col]) for col in SIGNAL_LABELS]
     feats = feature_concatenation(*sensor_features)
-    pred = placeholder_prediction(feats)
+    # 真模型推理：按 PHM2010 定义在原始窗口上提取 12 特征（滤波/归一化只影响波形展示，
+    # 不改变特征分布），用已训练的 GBDT 预测磨损量。
+    phm_features, channel_warnings = extract_phm2010_features(win)
+    phm_pred = predict_phm2010(phm_features, MODEL_ARTIFACT)
+    margin_um = max(0.0, RAPID_WEAR_THRESHOLD_UM - phm_pred["wear_um"])
+    channel_note = (
+        "通道：4通道（force_x/force_y/vib_x/vib_y），特征与 PHM2010 训练分布一致"
+        if not channel_warnings else "通道提示：" + "；".join(channel_warnings)
+    )
     summary = (
         f"数据行数：{info['rows']}\n"
         f"时长：{info['duration_s']:.3f} s\n"
@@ -555,24 +607,41 @@ def run_pipeline(file_obj, start_s, end_s, normalize, apply_filter, cutoff_hz):
         f"当前窗口：{start_s:.3f}–{end_s:.3f} s\n"
         f"有效窗口样本：{len(win)}\n"
         f"预处理：滤波={'是' if apply_filter else '否'}，归一化={'是' if normalize else '否'}\n"
-        f"预测阶段：{pred['wear_stage']}\n"
-        f"CSV诊断占位值：{pred['vb_mm']} mm\n"
-        f"备注：{pred['note']}"
+        f"融合：基础特征 27 维 = 力/振动/AE 三通道各 9 维（特征级拼接，见下方表格）；"
+        f"真模型输入 12 维 = 力+振动（不含 AE）\n"
+        f"真模型推理：{phm_pred['wear_um']:.2f} μm ({phm_pred['vb_mm']:.4f} mm)，"
+        f"阶段 {phm_pred['wear_stage']}\n"
+        f"{_stage_comparison_note(phm_pred)}"
+        f"模型：{phm_pred['model_name']}（PHM2010 训练，迁移到本窗口）\n"
+        f"距离停用阈值({RAPID_WEAR_THRESHOLD_UM:.0f} μm)余量：{margin_um:.2f} μm\n"
+        f"{channel_note}\n"
+        f"说明：上传数据为合成/自采时，预测为 PHM2010 模型的迁移估计，"
+        f"跨平台泛化需在自有实验数据上重新标定。"
     )
-    return fig, feats.round(5), summary
+    display_feats = feats.rename(columns=BASIC_FEATURE_LABELS)
+    display_phm = phm_features.rename(columns=FEATURE_LABELS)
+    return fig, display_feats.round(5), display_phm.round(6), summary
 
 
 def safe_run_pipeline(*args):
     try:
         return run_pipeline(*args)
     except (ValueError, FileNotFoundError, TypeError) as exc:
-        return None, pd.DataFrame(), f"输入或处理失败：{exc}"
+        return None, pd.DataFrame(), pd.DataFrame(), f"输入或处理失败：{exc}"
 
 
 with gr.Blocks(title="刀具磨损 AI 监测系统 V1.0") as demo:
     gr.Markdown("# 刀具磨损 AI 监测系统 V1.0\nPHM2010 真实数据、跨刀具验证、磨损回归与状态可视化。")
     with gr.Tabs():
         with gr.Tab("真实数据 AI 监测"):
+            gr.Markdown(
+                "### 数据融合说明（当前实现）\n"
+                "PHM2010 主链路采用**特征级融合**：模型输入为力+振动双通道的 12 个跨通道统计量"
+                "（`vib_x_std`、`force_x_p2p`、`force_y_mean` 等），由 Gradient Boosting 联合建模。"
+                "磨损阶段在结果中**并列展示分类器(ExtraTrees)与阈值规则**的对照"
+                "（留一验证准确率：阈值规则 80.6% > 分类器 73.1%，当前采用阈值规则）。"
+                "**声发射(AE)通道暂未进入模型输入**；数据级融合、决策级融合属后续研究阶段。"
+            )
             with gr.Row():
                 cutter = gr.Dropdown(choices=["c1", "c4", "c6"], value="c1", label="刀具编号")
                 cut = gr.Slider(
@@ -596,7 +665,18 @@ with gr.Blocks(title="刀具磨损 AI 监测系统 V1.0") as demo:
             )
 
         with gr.Tab("原始 CSV 波形诊断"):
-            gr.Markdown("该页面用于检查同步高频 CSV。未上传文件时使用合成接口测试数据，结果不属于科研模型输出。")
+            gr.Markdown(
+                "### 模块用途\n"
+                "本页是**原始传感器信号入口**（对应任务书第一阶段：信号预处理 + 时域/频域特征；"
+                "第四阶段：波形可视化）。上传自采高频 CSV（至少含 `timestamp/force/vibration/ae`，"
+                "建议含 `force_x/force_y/vib_x/vib_y` 分量）即可预览波形、提取融合特征并做真模型推理。\n"
+                "### 数据融合方式（当前实现）\n"
+                "- **特征级拼接**：力/振动/AE 三通道各提取 9 个时域+频域特征 → 27 维融合特征"
+                "（下方『基础特征』表按通道分组展示）。\n"
+                "- **真模型输入**：按 PHM2010 定义提取 12 维跨通道统计量（**力+振动，不含 AE**），"
+                "由已训练的 GBDT 预测磨损量（迁移推理）。\n"
+                "- 数据级融合、决策级融合暂未实现（属后续研究阶段）。"
+            )
             with gr.Row():
                 file_in = gr.File(label="上传同步CSV（可留空使用内置示例）", file_types=[".csv"], type="filepath")
                 with gr.Column():
@@ -607,12 +687,13 @@ with gr.Blocks(title="刀具磨损 AI 监测系统 V1.0") as demo:
                     cutoff = gr.Number(value=200.0, label="低通截止频率 / Hz")
                     run_btn = gr.Button("运行波形诊断")
             plot = gr.Plot(label="波形")
-            feat_table = gr.Dataframe(label="基础特征", interactive=False)
-            summary = gr.Textbox(label="运行摘要", lines=8, interactive=False)
+            feat_table = gr.Dataframe(label="基础特征（27维融合：切削力/振动/声发射 各9维）", interactive=False)
+            phm_feat_table = gr.Dataframe(label="PHM2010同款特征（12维，力+振动，真模型输入）", interactive=False)
+            summary = gr.Textbox(label="运行摘要", lines=12, interactive=False)
             run_btn.click(
                 safe_run_pipeline,
                 inputs=[file_in, start, end, normalize, apply_filter, cutoff],
-                outputs=[plot, feat_table, summary],
+                outputs=[plot, feat_table, phm_feat_table, summary],
             )
 
 if __name__ == "__main__":

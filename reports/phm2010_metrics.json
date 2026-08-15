@@ -46,34 +46,93 @@
     },
     "random_forest": {
       "overall": {
-        "mae_um": 16.8604824233972,
-        "rmse_um": 20.188882485935174,
-        "r2": 0.7579167301575069,
+        "mae_um": 16.860482423397197,
+        "rmse_um": 20.18888248593517,
+        "r2": 0.757916730157507,
         "stage_accuracy": 0.8063492063492064
       },
       "folds": {
         "c1": {
-          "mae_um": 14.543581448842907,
-          "rmse_um": 16.70032917722224,
-          "r2": 0.6384979269886378,
+          "mae_um": 14.543581448842897,
+          "rmse_um": 16.700329177222233,
+          "r2": 0.6384979269886384,
           "stage_accuracy": 0.8761904761904762
         },
         "c4": {
-          "mae_um": 14.500723753315553,
+          "mae_um": 14.500723753315562,
           "rmse_um": 18.082123726467024,
           "r2": 0.7798255370405537,
           "stage_accuracy": 0.7523809523809524
         },
         "c6": {
-          "mae_um": 21.537142068033145,
-          "rmse_um": 24.837647533650564,
+          "mae_um": 21.537142068033134,
+          "rmse_um": 24.83764753365056,
           "r2": 0.7172423476478975,
           "stage_accuracy": 0.7904761904761904
         }
       }
     }
   },
+  "stage_classifier_validation": {
+    "overall": {
+      "accuracy": 0.7312169312169312,
+      "f1_weighted": 0.7051458241170092
+    },
+    "folds": {
+      "c1": {
+        "accuracy": 0.8285714285714286
+      },
+      "c4": {
+        "accuracy": 0.7492063492063492
+      },
+      "c6": {
+        "accuracy": 0.6158730158730159
+      }
+    }
+  },
   "selected_model": "gradient_boosting",
-  "model_path": "C:\\Users\\GGG\\Desktop\\基于多源异构数据融合的刀具磨损状态监测与可视化系统研发\\tool_wear_monitor_v01\\tool_wear_monitor_v01\\models\\phm2010_wear_regressor.joblib",
-  "validation_protocol": "Leave-one-cutter-out cross-validation; cut is metadata, not a model feature."
+  "model_path": "C:\\Users\\GGG\\Desktop\\tool_wear_monitor\\tool_wear_monitor_v01\\tool_wear_monitor_v01\\models\\phm2010_wear_regressor.joblib",
+  "validation_protocol": "Leave-one-cutter-out cross-validation; cut is metadata, not a model feature.",
+  "experiment_config": {
+    "data": {
+      "source": "PHM2010 CNC 铣削刀具磨损任务",
+      "feature_file": "data/phm2010/train_features.csv",
+      "sample_count": 945,
+      "cutters": [
+        "c1",
+        "c4",
+        "c6"
+      ],
+      "cuts_per_cutter": 315
+    },
+    "features": [
+      "vib_x_std",
+      "vib_x_max",
+      "force_x_p2p",
+      "force_y_mean",
+      "force_x_max",
+      "vib_y_std",
+      "force_y_max",
+      "vib_x_kurtosis",
+      "vib_y_kurtosis",
+      "force_y_kurtosis",
+      "force_y_skewness",
+      "force_x_kurtosis"
+    ],
+    "random_seed": 42,
+    "stage_thresholds_um": [
+      100.0,
+      200.0
+    ],
+    "validation_protocol": "Leave-one-cutter-out cross-validation; cut is metadata, not a model feature.",
+    "regressor_models": [
+      "gradient_boosting",
+      "random_forest"
+    ],
+    "stage_classifier": {
+      "type": "ExtraTreesClassifier",
+      "n_estimators": 300,
+      "min_samples_leaf": 3
+    }
+  }
 }

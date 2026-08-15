@@ -1,17 +1,18 @@
-# Python 3.9-compatible Gradio line; Gradio 5 requires Python 3.10+.
-gradio>=4.44,<5.0
-# Gradio 4 imports HfFolder, which was removed in huggingface-hub 1.x.
-huggingface-hub>=0.19,<1.0
-# Pydantic 2.11+ emits boolean additionalProperties schemas that Gradio 4.44
-# cannot parse when it builds the API metadata for the landing page.
-pydantic>=2.0,<2.11
-# Gradio 4.44 calls Starlette's pre-1.0 TemplateResponse signature.
-fastapi>=0.112,<0.113
-starlette>=0.37,<0.39
-# The scientific stack used by this project currently ships wheels built
-# against the NumPy 1.x ABI on the supported Windows/Python 3.9 setup.
-numpy>=1.26,<2.0
-pandas>=2.0
-scipy>=1.11
-scikit-learn>=1.4
-plotly>=5.20
+# 依赖版本已锁定（2026-08-15 实测可用的组合，Python 3.9+）。
+# 注意：pydantic 2.13 / starlette 1.x 超出旧约束，app.py 顶部的两个运行时兼容
+# 补丁（schema / template）已处理其与 Gradio 4.44 的兼容问题，勿回退版本。
+gradio==4.44.1
+gradio-client==1.3.0
+huggingface-hub==0.36.2
+pydantic==2.13.4
+fastapi==0.141.1
+starlette==1.6.0
+numpy==1.26.4
+pandas==2.3.3
+scipy==1.15.3
+scikit-learn==1.7.2
+plotly==6.9.0
+joblib==1.5.3
+
+# 开发辅助（仅用于本地渲染图表预览，非运行必需）：
+# kaleido==0.2.1

@@ -36,6 +36,28 @@ class PHM2010AITests(unittest.TestCase):
         self.assertTrue(np.isfinite(result["wear_um"]))
         self.assertIn(result["wear_stage"], {"初期磨损", "正常磨损", "急剧磨损"})
 
+    def test_stage_classifier_and_config_in_artifact(self):
+        self.assertIn("stage_classifier", self.artifact)
+        self.assertIn("stage_method", self.artifact)
+        self.assertIn("experiment_config", self.artifact)
+        self.assertIn("stage_accuracy", self.artifact)
+        # 当前部署方式为阈值规则（分类器未超越阈值规则）
+        self.assertEqual(self.artifact["stage_method"], "threshold")
+        self.assertGreater(
+            self.artifact["stage_accuracy"]["threshold_rule"],
+            self.artifact["stage_accuracy"]["classifier"],
+        )
+        self.assertEqual(
+            self.artifact["experiment_config"]["features"], FEATURE_COLUMNS,
+        )
+        self.assertEqual(self.artifact["experiment_config"]["random_seed"], 42)
+
+    def test_stage_classifier_metrics_persisted(self):
+        self.assertIn("stage_classifier_validation", self.metrics)
+        self.assertIn("overall", self.metrics["stage_classifier_validation"])
+        self.assertIn("accuracy", self.metrics["stage_classifier_validation"]["overall"])
+        self.assertIn("experiment_config", self.metrics)
+
     def test_all_display_fields_have_chinese_labels(self):
         self.assertEqual(set(FEATURE_LABELS), set(FEATURE_COLUMNS))
         self.assertEqual(FIELD_LABELS["cutter"], "刀具编号")

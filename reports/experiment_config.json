@@ -1,0 +1,42 @@
+{
+  "data": {
+    "source": "PHM2010 CNC 铣削刀具磨损任务",
+    "feature_file": "data/phm2010/train_features.csv",
+    "sample_count": 945,
+    "cutters": [
+      "c1",
+      "c4",
+      "c6"
+    ],
+    "cuts_per_cutter": 315
+  },
+  "features": [
+    "vib_x_std",
+    "vib_x_max",
+    "force_x_p2p",
+    "force_y_mean",
+    "force_x_max",
+    "vib_y_std",
+    "force_y_max",
+    "vib_x_kurtosis",
+    "vib_y_kurtosis",
+    "force_y_kurtosis",
+    "force_y_skewness",
+    "force_x_kurtosis"
+  ],
+  "random_seed": 42,
+  "stage_thresholds_um": [
+    100.0,
+    200.0
+  ],
+  "validation_protocol": "Leave-one-cutter-out cross-validation; cut is metadata, not a model feature.",
+  "regressor_models": [
+    "gradient_boosting",
+    "random_forest"
+  ],
+  "stage_classifier": {
+    "type": "ExtraTreesClassifier",
+    "n_estimators": 300,
+    "min_samples_leaf": 3
+  }
+}

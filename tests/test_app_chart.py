@@ -231,6 +231,10 @@ class WearTrendChartTests(unittest.TestCase):
         self.assertIsInstance(summary, str)
         self.assertFalse(summary.startswith("真实数据推理失败"))
         self.assertGreater(len(table), 0)
+        # 磨损阶段：分类器 vs 阈值规则对照应出现在结果中（任务书要求分类器）
+        self.assertIn("磨损阶段对照", summary)
+        self.assertIn("分类器(ExtraTrees)", summary)
+        self.assertIn("当前采用", summary)
 
     def test_fit_failure_degrades_gracefully(self):
         # 模型拟合失败时的降级路径：输出仍为有限、单调的完整曲线

@@ -28,7 +28,8 @@ class WearCurveResult:
     validation_rmse_um: float
     candidate_metrics: dict[str, dict[str, float | bool]]
     threshold_cut: int | None
-    predicted_wear_at_600_um: float
+    threshold_cuts_by_model: dict[str, int | None] = None
+    predicted_wear_at_600_um: float = float("nan")
 
 
 def _linear(h, intercept, slope):
@@ -233,6 +234,25 @@ def build_full_lifecycle_prediction(
     threshold_rows = full[full["prediction_um"] >= rapid_wear_threshold_um]
     threshold_cut = int(threshold_rows["cut"].iloc[0]) if not threshold_rows.empty else None
 
+    # 三候选模型的停用点（RUL 区间用）：各自在尾部数据上重拟合后外推取首次越阈刀次
+    threshold_cuts_by_model: dict[str, int | None] = {}
+    for model_name in MODEL_COMPLEXITY:
+        try:
+            params, origin = _fit_final_robust(model_name, tail_cuts, tail_wear)
+            extension = _extend_from_endpoint(
+                model_name, params, origin, last_observed_cut,
+                float(monotonic[-1]), future_cuts,
+            )
+            if not np.isfinite(extension).all():
+                extension = np.full(len(future_cuts), float(monotonic[-1]))
+            extension = np.maximum.accumulate(extension)
+            crossed = np.flatnonzero(extension >= rapid_wear_threshold_um)
+            threshold_cuts_by_model[model_name] = (
+                int(future_cuts[crossed[0]]) if crossed.size else None
+            )
+        except (RuntimeError, ValueError, FloatingPointError):
+            threshold_cuts_by_model[model_name] = None
+
     selected_metrics = candidate_metrics[selected_model]
     return WearCurveResult(
         observed=observed,
@@ -244,5 +264,6 @@ def build_full_lifecycle_prediction(
         validation_rmse_um=float(selected_metrics["rmse_um"]),
         candidate_metrics=candidate_metrics,
         threshold_cut=threshold_cut,
+        threshold_cuts_by_model=threshold_cuts_by_model,
         predicted_wear_at_600_um=float(full["prediction_um"].iloc[-1]),
     )

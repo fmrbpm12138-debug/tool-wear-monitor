@@ -19,13 +19,23 @@ ae = (0.15*np.sin(2*np.pi*420*t) + 0.10*rng.normal(size=len(t)))
 mask = rng.random(len(t)) < (0.001 + 0.002*wear_factor)
 ae[mask] += rng.normal(0.8, 0.2, size=mask.sum())
 
+# X/Y 分量（模拟真实测力仪/加速度计双轴输出；仅用于验证 4 通道真模型推理链路）
+force_x = force * 0.85 + 2.0*rng.normal(size=len(t))
+force_y = force * 0.65 + 1.5*np.sin(2*np.pi*11*t) + 3.0*rng.normal(size=len(t))
+vib_x = vibration * 0.9 + 0.03*rng.normal(size=len(t))
+vib_y = vibration * 0.7 + 0.05*np.sin(2*np.pi*310*t) + 0.04*rng.normal(size=len(t))
+
 vb = 0.05 + 0.18*wear_factor
 stage = np.where(vb < 0.10, "initial", np.where(vb < 0.20, "normal", "rapid"))
 
 df = pd.DataFrame({
     "timestamp": t,
     "force": force,
+    "force_x": force_x,
+    "force_y": force_y,
     "vibration": vibration,
+    "vib_x": vib_x,
+    "vib_y": vib_y,
     "ae": ae,
     "vb": vb,
     "wear_stage": stage,

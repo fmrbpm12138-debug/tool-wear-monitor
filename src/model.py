@@ -45,9 +45,22 @@ def predict_phm2010(feature_df: pd.DataFrame, artifact: dict) -> dict:
     if missing:
         raise ValueError(f"Prediction input is missing features: {sorted(missing)}")
     wear_um = float(artifact["model"].predict(feature_df[columns])[0])
+    # 磨损阶段：按训练期择优结果选择（默认阈值规则；分类器仅在超越阈值规则时启用）。
+    # 同时返回分类器结果，供界面做"分类器 vs 阈值"对照展示。
+    classifier_stage = None
+    if "stage_classifier" in artifact:
+        classifier_stage = str(artifact["stage_classifier"].predict(feature_df[columns])[0])
+    if artifact.get("stage_method") == "classifier" and classifier_stage is not None:
+        stage = classifier_stage
+        stage_source = "classifier"
+    else:
+        stage = wear_stage(wear_um)
+        stage_source = "threshold"
     return {
         "wear_um": wear_um,
         "vb_mm": wear_um / 1000.0,
-        "wear_stage": wear_stage(wear_um),
+        "wear_stage": stage,
+        "stage_source": stage_source,
+        "stage_classifier_prediction": classifier_stage,
         "model_name": artifact["model_name"],
     }

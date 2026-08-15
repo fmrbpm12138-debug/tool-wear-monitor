@@ -4,13 +4,16 @@ from pathlib import Path
 import pandas as pd
 
 REQUIRED_COLUMNS = {"timestamp", "force", "vibration", "ae"}
+# 可选通道：真实实验平台提供的 X/Y 分量，用于 PHM2010 同款特征提取与真模型推理。
+OPTIONAL_CHANNELS = ("force_x", "force_y", "vib_x", "vib_y")
 
 
 def load_multisensor_csv(path: str | Path) -> pd.DataFrame:
     """Load one synchronized multisensor CSV.
 
     Expected columns: timestamp, force, vibration, ae.
-    Optional columns such as vb and wear_stage are preserved.
+    Optional columns: force_x, force_y, vib_x, vib_y (X/Y分量, 用于真模型推理),
+    vb and wear_stage are preserved.
     """
     path = Path(path)
     if not path.exists():
@@ -31,6 +34,12 @@ def load_multisensor_csv(path: str | Path) -> pd.DataFrame:
         df[col] = pd.to_numeric(df[col], errors="coerce")
         if df[col].isna().all():
             raise ValueError(f"Signal column '{col}' contains no numeric values")
+    for col in OPTIONAL_CHANNELS:
+        if col not in df.columns:
+            continue
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+        if df[col].isna().all():
+            raise ValueError(f"Optional signal column '{col}' contains no numeric values")
     df = df.dropna(subset=list(REQUIRED_COLUMNS)).sort_values("timestamp")
     df = df.drop_duplicates("timestamp").reset_index(drop=True)
     if len(df) < 2:
