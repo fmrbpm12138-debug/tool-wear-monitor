@@ -118,6 +118,27 @@ def _monotonic_prediction(cuts: np.ndarray, raw_prediction: np.ndarray) -> np.nd
     return isotonic.fit_transform(cuts, robust)
 
 
+def _fit_final_robust(
+    model_name: str, cuts: np.ndarray, wear: np.ndarray,
+) -> tuple[np.ndarray, float]:
+    """Fit the selected model with graceful degradation.
+
+    Falls back to a monotone linear least-squares fit, and finally to a
+    constant extension, so a single failed ``curve_fit`` never breaks the
+    lifecycle chart (requirement: handle model-fit failure by degradation).
+    """
+    try:
+        return _fit_candidate(model_name, cuts, wear)
+    except (RuntimeError, ValueError, FloatingPointError):
+        try:
+            origin = float(cuts[0])
+            h = cuts - origin
+            slope, intercept = np.polyfit(h, wear, 1)
+            return np.array([float(intercept), max(float(slope), 0.0)]), origin
+        except (ValueError, FloatingPointError):
+            return np.array([float(wear[-1]), 0.0]), float(cuts[0])
+
+
 def build_full_lifecycle_prediction(
     cuts,
     raw_prediction_um,
@@ -190,12 +211,16 @@ def build_full_lifecycle_prediction(
         and float(candidate_metrics[name]["mae_um"]) <= tolerance
     )
 
-    final_params, final_origin = _fit_candidate(selected_model, tail_cuts, tail_wear)
+    final_params, final_origin = _fit_final_robust(selected_model, tail_cuts, tail_wear)
     future_cuts = np.arange(last_observed_cut + 1, max_cut + 1, dtype=float)
     future_prediction = _extend_from_endpoint(
         selected_model, final_params, final_origin, last_observed_cut,
         float(monotonic[-1]), future_cuts,
     )
+    if not np.isfinite(future_prediction).all():
+        # Degradation: never let numeric overflow poison the future curve.
+        future_prediction = np.full(len(future_cuts), float(monotonic[-1]))
+    future_prediction = np.maximum.accumulate(future_prediction)
     observed = pd.DataFrame({
         "cut": cuts.astype(int),
         "prediction_um": monotonic,

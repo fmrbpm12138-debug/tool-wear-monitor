@@ -10,3 +10,6 @@ reports/*.tmp
 !.env.example
 .DS_Store
 Thumbs.db
+# 本地临时目录与图表预览产物（不入库）
+.tmp*/
+reports/_chart_preview/
