@@ -37,6 +37,8 @@ Windows：
 run_windows.bat
 ```
 
+Windows 启动器会自动使用名为 `tool_wear_monitor` 的 Conda 环境，检查依赖、数据和模型，并打开 `http://127.0.0.1:7860`。日常启动不会重复安装依赖或重新训练；只有缺少相应产物时才会自动生成。可用 `run_windows.bat --check` 仅执行启动前自检。
+
 手动运行：
 
 ```bash

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import os
 from threading import Event
 
 import gradio as gr
@@ -357,10 +358,15 @@ with gr.Blocks(title="刀具磨损 AI 监测系统 V1.0") as demo:
             )
 
 if __name__ == "__main__":
+    server_port = int(os.environ.get("TOOL_WEAR_PORT", "7860"))
+    open_browser = os.environ.get("TOOL_WEAR_OPEN_BROWSER", "1").lower() not in {
+        "0", "false", "no",
+    }
     demo.launch(
         server_name="127.0.0.1",
-        server_port=7860,
+        server_port=server_port,
         show_error=True,
+        inbrowser=open_browser,
         prevent_thread_lock=True,
     )
     try:
