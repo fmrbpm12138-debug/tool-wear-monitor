@@ -180,6 +180,12 @@ def build_full_lifecycle_prediction(
             )
             mae = float(np.mean(np.abs(validation_prediction - validation_wear)))
             rmse = float(np.sqrt(np.mean((validation_prediction - validation_wear) ** 2)))
+            # BIC（贝叶斯信息准则）：n·ln(RSS/n) + k·ln(n)，用于模型选择诊断
+            # （Nguyen et al., RESS 2018；AIC/BIC 同源思想）
+            residuals = train_wear - _predict_candidate(model_name, params, origin, train_cuts)
+            n, k = len(train_cuts), len(params)
+            rss = float(np.sum(residuals ** 2))
+            bic = float(n * np.log(max(rss, 1e-12) / n) + k * np.log(n))
             preliminary_extension = _extend_from_endpoint(
                 model_name, params, origin, last_observed_cut,
                 float(monotonic[-1]), future_for_check,
@@ -192,9 +198,11 @@ def build_full_lifecycle_prediction(
             fitted_on_training[model_name] = (params, origin)
         except (RuntimeError, ValueError, FloatingPointError):
             mae, rmse, plausible = float("inf"), float("inf"), False
+            bic = float("inf")
         candidate_metrics[model_name] = {
             "mae_um": mae,
             "rmse_um": rmse,
+            "bic": bic,
             "plausible": plausible,
         }
 

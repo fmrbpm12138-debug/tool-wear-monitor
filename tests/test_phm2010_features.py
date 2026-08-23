@@ -9,7 +9,12 @@ import pandas as pd
 from src.data_loader import load_multisensor_csv
 from src.model import load_model_artifact, predict_phm2010
 from src.phm2010 import FEATURE_COLUMNS
-from src.phm2010_features import extract_phm2010_features, resolve_channels
+from src.phm2010_features import (
+    FEATURE_COLUMNS_27DIM,
+    extract_features_27dim,
+    extract_phm2010_features,
+    resolve_channels,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,14 +63,34 @@ class PHM2010FeatureExtractionTests(unittest.TestCase):
             extract_phm2010_features(pd.DataFrame(columns=["force_x", "force_y"]))
 
     def test_real_model_scores_demo_window(self):
+        # 真模型推理：27 维主口径提取 + 已训练 GBDT（12 维提取器仅作历史兼容保留）
         demo = load_multisensor_csv(ROOT / "data" / "demo_multisensor.csv")
         window = demo.iloc[:2000]
-        features, warnings = extract_phm2010_features(window)
+        features, warnings = extract_features_27dim(window)
+        self.assertEqual(warnings, [])  # demo 含 force_x/vib_x/ae
         artifact = load_model_artifact(ROOT / "models" / "phm2010_wear_regressor.joblib")
         result = predict_phm2010(features, artifact)
         self.assertGreater(result["wear_um"], 0.0)
         self.assertIn(result["wear_stage"], {"初期磨损", "正常磨损", "急剧磨损"})
-        self.assertEqual(warnings, [])  # demo 现在带 4 通道
+
+    def test_27dim_extractor_matches_model_input(self):
+        # 主口径 27 维提取：与 artifact feature_columns 完全一致
+        demo = load_multisensor_csv(ROOT / "data" / "demo_multisensor.csv")
+        window = demo.iloc[:2000]
+        features, warnings = extract_features_27dim(window)
+        self.assertEqual(list(features.columns), FEATURE_COLUMNS_27DIM)
+        self.assertEqual(warnings, [])
+        artifact = load_model_artifact(ROOT / "models" / "phm2010_wear_regressor.joblib")
+        self.assertEqual(artifact["feature_columns"], FEATURE_COLUMNS_27DIM)
+        result = predict_phm2010(features, artifact)
+        self.assertTrue(np.isfinite(result["wear_um"]))
+
+    def test_27dim_three_channel_fallback(self):
+        win = _synthetic_window().drop(columns=["force_x", "force_y", "vib_x", "vib_y"])
+        features, warnings = extract_features_27dim(win)
+        self.assertEqual(list(features.columns), FEATURE_COLUMNS_27DIM)
+        self.assertGreaterEqual(len(warnings), 2)
+        self.assertTrue(np.isfinite(features.to_numpy(dtype=float)).all())
 
 
 if __name__ == "__main__":

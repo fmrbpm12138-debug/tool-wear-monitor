@@ -18,9 +18,52 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from src.feature_extraction import extract_basic_features
 from src.phm2010 import FEATURE_COLUMNS
 
 FOUR_CHANNEL_COLUMNS = ["force_x", "force_y", "vib_x", "vib_y"]
+
+# 27 维主口径特征列（与训练完全一致：force/vibration/ae × 9 维）
+FEATURE_COLUMNS_27DIM = [
+    f"{channel}_{stat}"
+    for channel in ("force", "vibration", "ae")
+    for stat in ("mean", "std", "rms", "peak", "ptp", "skew", "kurtosis",
+                 "dominant_freq_hz", "spectral_energy")
+]
+
+
+def extract_features_27dim(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """Compute the 27-dim main-pipeline features from one synchronised window.
+
+    通道映射与训练一致：force←force_x（缺省用 force）、vibration←vib_x
+    （缺省用 vibration）、ae←ae。返回 (27维特征表, 通道提示)。
+    """
+    warnings: list[str] = []
+    channel_map = {}
+    for chan, preferred, fallback in (
+        ("force", "force_x", "force"),
+        ("vibration", "vib_x", "vibration"),
+        ("ae", "ae", "ae"),
+    ):
+        if preferred in df.columns:
+            channel_map[chan] = preferred
+        elif fallback in df.columns:
+            channel_map[chan] = fallback
+            warnings.append(
+                f"缺少 {preferred} 分量：已用 {fallback} 近似，特征与训练分布可能不一致"
+            )
+        else:
+            raise ValueError(f"缺少特征提取所需通道：{preferred}/{fallback}")
+    feats: dict[str, float] = {}
+    for chan, col in channel_map.items():
+        # 先按列名选单列再改名，避免与已有同名通道列冲突（如 force 与 force_x 并存）
+        single = df[[col]].rename(columns={col: chan})
+        one = extract_basic_features(single, columns=[chan])
+        feats.update(one.iloc[0].to_dict())
+    frame = pd.DataFrame([feats])[FEATURE_COLUMNS_27DIM]
+    if not np.isfinite(frame.to_numpy(dtype=float)).all():
+        raise ValueError("27 维特征提取产生非有限值")
+    return frame, warnings
 
 
 def resolve_channels(df: pd.DataFrame) -> tuple[dict[str, str], list[str]]:

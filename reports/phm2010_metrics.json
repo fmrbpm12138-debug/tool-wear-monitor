@@ -13,80 +13,81 @@
     },
     "wear_min_um": 31.41635516,
     "wear_max_um": 234.7159485,
-    "feature_count": 12
+    "feature_count": 27
   },
+  "feature_set": "27dim",
   "validation": {
     "gradient_boosting": {
       "overall": {
-        "mae_um": 14.199943711161877,
-        "rmse_um": 19.327904480089323,
-        "r2": 0.7781242912066584,
-        "stage_accuracy": 0.8063492063492064
+        "mae_um": 14.88058723006603,
+        "rmse_um": 20.53014448028302,
+        "r2": 0.7496634700502218,
+        "stage_accuracy": 0.782010582010582
       },
       "folds": {
         "c1": {
-          "mae_um": 13.038390700796437,
-          "rmse_um": 15.838646175733224,
-          "r2": 0.6748402034342172,
-          "stage_accuracy": 0.8571428571428571
+          "mae_um": 10.630824089827813,
+          "rmse_um": 13.20565573330239,
+          "r2": 0.7739624083627541,
+          "stage_accuracy": 0.9047619047619048
         },
         "c4": {
-          "mae_um": 13.273837771059773,
-          "rmse_um": 16.749703823042395,
-          "r2": 0.8110780860987834,
+          "mae_um": 13.323918333959814,
+          "rmse_um": 16.823301870138177,
+          "r2": 0.8094141961920928,
           "stage_accuracy": 0.7523809523809524
         },
         "c6": {
-          "mae_um": 16.28760266162942,
-          "rmse_um": 24.275262798467526,
-          "r2": 0.7299020251380505,
-          "stage_accuracy": 0.8095238095238095
+          "mae_um": 20.68701926641047,
+          "rmse_um": 28.408584406541436,
+          "r2": 0.6300929278735017,
+          "stage_accuracy": 0.6888888888888889
         }
       }
     },
     "random_forest": {
       "overall": {
-        "mae_um": 16.860482423397197,
-        "rmse_um": 20.18888248593517,
-        "r2": 0.757916730157507,
-        "stage_accuracy": 0.8063492063492064
+        "mae_um": 15.304065363813896,
+        "rmse_um": 20.161967158290615,
+        "r2": 0.7585617789569602,
+        "stage_accuracy": 0.819047619047619
       },
       "folds": {
         "c1": {
-          "mae_um": 14.543581448842897,
-          "rmse_um": 16.700329177222233,
-          "r2": 0.6384979269886384,
-          "stage_accuracy": 0.8761904761904762
+          "mae_um": 10.012195330495919,
+          "rmse_um": 13.01465012571683,
+          "r2": 0.7804539014652027,
+          "stage_accuracy": 0.9619047619047619
         },
         "c4": {
-          "mae_um": 14.500723753315562,
-          "rmse_um": 18.082123726467024,
-          "r2": 0.7798255370405537,
-          "stage_accuracy": 0.7523809523809524
+          "mae_um": 15.59525269083918,
+          "rmse_um": 18.801096990760957,
+          "r2": 0.761968489653548,
+          "stage_accuracy": 0.746031746031746
         },
         "c6": {
-          "mae_um": 21.537142068033134,
-          "rmse_um": 24.83764753365056,
-          "r2": 0.7172423476478975,
-          "stage_accuracy": 0.7904761904761904
+          "mae_um": 20.304748070106594,
+          "rmse_um": 26.39417346925541,
+          "r2": 0.6806921607558858,
+          "stage_accuracy": 0.7492063492063492
         }
       }
     }
   },
   "stage_classifier_validation": {
     "overall": {
-      "accuracy": 0.7312169312169312,
-      "f1_weighted": 0.7051458241170092
+      "accuracy": 0.7153439153439154,
+      "f1_weighted": 0.6937001092593641
     },
     "folds": {
       "c1": {
-        "accuracy": 0.8285714285714286
+        "accuracy": 0.7904761904761904
       },
       "c4": {
-        "accuracy": 0.7492063492063492
+        "accuracy": 0.7238095238095238
       },
       "c6": {
-        "accuracy": 0.6158730158730159
+        "accuracy": 0.6317460317460317
       }
     }
   },
@@ -106,18 +107,33 @@
       "cuts_per_cutter": 315
     },
     "features": [
-      "vib_x_std",
-      "vib_x_max",
-      "force_x_p2p",
-      "force_y_mean",
-      "force_x_max",
-      "vib_y_std",
-      "force_y_max",
-      "vib_x_kurtosis",
-      "vib_y_kurtosis",
-      "force_y_kurtosis",
-      "force_y_skewness",
-      "force_x_kurtosis"
+      "force_mean",
+      "force_std",
+      "force_rms",
+      "force_peak",
+      "force_ptp",
+      "force_skew",
+      "force_kurtosis",
+      "force_dominant_freq_hz",
+      "force_spectral_energy",
+      "vibration_mean",
+      "vibration_std",
+      "vibration_rms",
+      "vibration_peak",
+      "vibration_ptp",
+      "vibration_skew",
+      "vibration_kurtosis",
+      "vibration_dominant_freq_hz",
+      "vibration_spectral_energy",
+      "ae_mean",
+      "ae_std",
+      "ae_rms",
+      "ae_peak",
+      "ae_ptp",
+      "ae_skew",
+      "ae_kurtosis",
+      "ae_dominant_freq_hz",
+      "ae_spectral_energy"
     ],
     "random_seed": 42,
     "stage_thresholds_um": [

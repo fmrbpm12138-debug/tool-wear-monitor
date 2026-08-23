@@ -27,8 +27,8 @@ echo Python: %PYTHON_EXE%
 "%PYTHON_EXE%" --version
 if errorlevel 1 goto :failed
 
-echo [1/3] Checking project dependencies...
-"%PYTHON_EXE%" -c "import gradio, numpy, pandas, scipy, sklearn, plotly" >nul 2>nul
+echo [1/4] Checking project dependencies...
+"%PYTHON_EXE%" -c "import gradio, numpy, pandas, scipy, sklearn, plotly, joblib" >nul 2>nul
 if errorlevel 1 (
   echo [INFO] Missing dependencies. Installing requirements.txt...
   "%PYTHON_EXE%" -m pip install -r requirements.txt
@@ -38,8 +38,9 @@ if errorlevel 1 (
   )
 )
 
-echo [2/3] Checking data and model artifacts...
+echo [2/4] Checking data and model artifacts...
 if not exist "data\demo_multisensor.csv" (
+  echo [INFO] Demo data not found. Regenerating...
   "%PYTHON_EXE%" scripts\generate_demo_data.py
   if errorlevel 1 goto :pipeline_failed
 )
@@ -50,8 +51,19 @@ if not exist "models\phm2010_wear_regressor.joblib" (
   if errorlevel 1 goto :pipeline_failed
 )
 
+if /i "%~1"=="--test" (
+  echo [3/4] Running the full test suite...
+  "%PYTHON_EXE%" -m unittest discover -s tests -v
+  if errorlevel 1 (
+    echo [ERROR] Some tests failed. Fix them before starting the system.
+    goto :failed
+  )
+  echo [4/4] All tests passed.
+  exit /b 0
+)
+
 if /i "%~1"=="--check" (
-  echo [3/3] Preflight passed: environment, dependencies, data, and model are ready.
+  echo [3/4] Preflight passed: environment, dependencies, data, and model are ready.
   exit /b 0
 )
 
@@ -62,7 +74,7 @@ if not errorlevel 1 (
   exit /b 0
 )
 
-echo [3/3] Starting the system...
+echo [3/4] Starting the system...
 echo Browser URL: %APP_URL%
 echo Keep this window open. Press Ctrl+C to stop the service.
 "%PYTHON_EXE%" -u app.py

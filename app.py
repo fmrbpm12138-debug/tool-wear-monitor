@@ -66,7 +66,7 @@ from src.preprocessing import lowpass_filter, slice_window, zscore_normalize
 from src.feature_extraction import extract_basic_features
 from src.fusion import feature_concatenation
 from src.model import load_model_artifact, predict_phm2010
-from src.phm2010_features import extract_phm2010_features
+from src.phm2010_features import FEATURE_COLUMNS_27DIM, extract_features_27dim, extract_phm2010_features
 from src.wear_curve import build_full_lifecycle_prediction
 from src.remaining_life import estimate_remaining_life
 from src.phm2010 import (
@@ -76,6 +76,7 @@ from src.phm2010 import (
     MAX_PROJECTION_CUT,
     RAPID_WEAR_THRESHOLD_UM,
     build_wear_projection,
+    load_feature_dataset,
     load_phm2010_features,
     wear_stage,
 )
@@ -83,11 +84,12 @@ from src.phm2010 import (
 ROOT = Path(__file__).resolve().parent
 DEMO = ROOT / "data" / "demo_multisensor.csv"
 PHM_DATA = ROOT / "data" / "phm2010" / "train_features.csv"
+PHM_DATA_27 = ROOT / "data" / "phm2010" / "train_features_27dim.csv"
 MODEL_PATH = ROOT / "models" / "phm2010_wear_regressor.joblib"
 METRICS_PATH = ROOT / "reports" / "phm2010_metrics.json"
 PREDICTIONS_PATH = ROOT / "reports" / "phm2010_loco_predictions.csv"
 
-PHM_DF = load_phm2010_features(PHM_DATA)
+PHM_DF = load_feature_dataset(PHM_DATA_27, FEATURE_COLUMNS_27DIM)
 MODEL_ARTIFACT = load_model_artifact(MODEL_PATH)
 METRICS = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
 LOCO_PREDICTIONS = pd.read_csv(PREDICTIONS_PATH)
@@ -112,6 +114,8 @@ BASIC_FEATURE_LABELS = {
     for col, label in SIGNAL_LABELS.items()
     for stat, stat_label in _BASIC_STAT_LABELS.items()
 }
+# 27 维主口径特征的中文标签（与训练列一致）
+FEATURE_COLUMNS_27DIM_LABELS = {c: BASIC_FEATURE_LABELS[c] for c in FEATURE_COLUMNS_27DIM}
 
 
 def _stage_comparison_note(prediction: dict) -> str:
@@ -403,6 +407,26 @@ def build_wear_trend_figure(
     return fig
 
 
+def _build_importance_figure() -> go.Figure:
+    """模型级特征重要性图（不依赖数据来源，统一模块共用）。"""
+    importances = pd.DataFrame({
+        "feature": [FEATURE_COLUMNS_27DIM_LABELS[c] for c in MODEL_ARTIFACT["feature_columns"]],
+        "importance": MODEL_ARTIFACT["model"].feature_importances_,
+    }).sort_values("importance")
+    importance_fig = go.Figure(go.Bar(
+        x=importances["importance"], y=importances["feature"], orientation="h",
+        marker_color="#356f92",
+    ))
+    importance_fig.update_layout(
+        title="最终模型特征重要性（27维）",
+        xaxis_title="相对重要性",
+        yaxis_title="",
+        height=470,
+        margin={"l": 135, "r": 20, "t": 60, "b": 45},
+    )
+    return importance_fig
+
+
 def run_ai_pipeline(cutter: str, cut: int):
     cutter_df = PHM_DF[PHM_DF["cutter"] == cutter].copy()
     if cutter_df.empty:
@@ -467,21 +491,7 @@ def run_ai_pipeline(cutter: str, cut: int):
         actual_current_wear=actual_current_wear,
     )
 
-    importances = pd.DataFrame({
-        "feature": [FEATURE_LABELS[col] for col in FEATURE_COLUMNS],
-        "importance": MODEL_ARTIFACT["model"].feature_importances_,
-    }).sort_values("importance")
-    importance_fig = go.Figure(go.Bar(
-        x=importances["importance"], y=importances["feature"], orientation="h",
-        marker_color="#356f92",
-    ))
-    importance_fig.update_layout(
-        title="最终模型特征重要性",
-        xaxis_title="相对重要性",
-        yaxis_title="",
-        height=470,
-        margin={"l": 135, "r": 20, "t": 60, "b": 45},
-    )
+    importance_fig = _build_importance_figure()
 
     overall = METRICS["validation"][SELECTED_MODEL]["overall"]
     fold = METRICS["validation"][SELECTED_MODEL]["folds"][cutter]
@@ -508,7 +518,7 @@ def run_ai_pipeline(cutter: str, cut: int):
         f"第315次AI趋势值：{lifecycle_prediction.observed['prediction_um'].iloc[-1]:.2f} μm\n"
         f"第600次AI预测值：{lifecycle_prediction.predicted_wear_at_600_um:.2f} μm\n"
         f"说明：模型评价指标使用原始留一刀具预测；单调约束仅用于生命周期趋势展示；"
-        f"模型输入特征不包含声发射(AE)通道。\n\n"
+        f"模型输入为自算 27 维特征（力/振动/AE）。\n\n"
         f"留一刀具总体验证：MAE {overall['mae_um']:.2f} μm，"
         f"RMSE {overall['rmse_um']:.2f} μm，R² {overall['r2']:.3f}，"
         f"阶段准确率 {overall['stage_accuracy']:.1%}\n"
@@ -530,9 +540,13 @@ def run_ai_pipeline(cutter: str, cut: int):
             ],
         })
     else:
-        feature_table = selected[["cutter", "cut", "max_wear"] + FEATURE_COLUMNS].T.reset_index()
+        feature_table = selected[
+            ["cutter", "cut", "max_wear"] + FEATURE_COLUMNS_27DIM
+        ].T.reset_index()
         feature_table.columns = ["字段", "数值"]
-        feature_table["字段"] = feature_table["字段"].map(FIELD_LABELS)
+        feature_table["字段"] = feature_table["字段"].map(
+            {**FIELD_LABELS, **FEATURE_COLUMNS_27DIM_LABELS}
+        )
     return trend, importance_fig, summary, feature_table
 
 
@@ -541,6 +555,99 @@ def safe_run_ai_pipeline(*args):
         return run_ai_pipeline(*args)
     except (ValueError, FileNotFoundError, TypeError) as exc:
         return None, None, f"真实数据推理失败：{exc}", pd.DataFrame()
+
+
+def _load_phm_waveform(cutter: str, cut: int) -> pd.DataFrame:
+    """加载 PHM2010 某刀具某切次的原始高频波形（7 列无表头，50kHz，绘图下采样）。"""
+    tool_id = cutter[1:]  # "c1" -> "1"
+    path = ROOT / "data" / "phm2010" / cutter / f"c_{tool_id}_{int(cut):03d}.csv"
+    if not path.exists():
+        raise FileNotFoundError(f"PHM2010 原始波形不存在：{path}")
+    df = pd.read_csv(path, header=None)
+    df.columns = ["force_x", "force_y", "force_z", "vib_x", "vib_y", "vib_z", "ae"]
+    step = max(1, len(df) // 3000)
+    df = df.iloc[::step].reset_index(drop=True)
+    df["timestamp"] = df.index.to_numpy(dtype=float) * step / 50000.0  # 50kHz
+    # 统一通道名（与 27 维特征口径一致）：force←force_x, vibration←vib_x
+    df["force"] = df["force_x"]
+    df["vibration"] = df["vib_x"]
+    return df
+
+
+def build_stage1_waveform_figure(
+    wave_df: pd.DataFrame, processed_df: pd.DataFrame | None = None,
+) -> go.Figure:
+    """阶段一：多源异构数据采集与预处理 —— 三通道波形（原始/处理后对比）。
+
+    力/振动/声发射三通道展示真实波形；电流/功率、刀具图像暂无数据，仅留占位槽。
+    """
+    rows = ["force", "vibration", "ae", "current_power", "image"]
+    row_titles = ["切削力（force_x）", "振动（vib_x）", "声发射（ae）",
+                  "电流/功率【待接入】", "刀具图像【待接入】"]
+    fig = make_subplots(
+        rows=5, cols=1, shared_xaxes=True,
+        vertical_spacing=0.05, row_heights=[0.26, 0.26, 0.26, 0.11, 0.11],
+    )
+    show_processed = processed_df is not None
+    for i, (chan, title) in enumerate(zip(rows, row_titles), start=1):
+        if chan in ("current_power", "image"):
+            fig.add_annotation(
+                x=0.5, y=0.5, xref=f"x{i}" if i < 5 else "x5",
+                yref=f"y{i}", text="待接入数据", showarrow=False,
+                font={"color": "#94a3b8", "size": 12},
+            )
+        else:
+            fig.add_trace(go.Scatter(
+                x=wave_df["timestamp"].tolist(), y=wave_df[chan].tolist(),
+                mode="lines", name=f"{title} - 原始", legendgroup=chan,
+                line={"color": "#075985", "width": 1.2},
+            ), row=i, col=1)
+            if show_processed:
+                fig.add_trace(go.Scatter(
+                    x=processed_df["timestamp"].tolist(),
+                    y=processed_df[chan].tolist(),
+                    mode="lines", name=f"{title} - 处理后", legendgroup=chan,
+                    line={"color": "#c24135", "width": 1.2, "dash": "dot"},
+                ), row=i, col=1)
+        fig.update_yaxes(title_text=title, row=i, col=1)
+    fig.update_xaxes(title_text="时间 / s", row=5, col=1)
+    fig.update_layout(
+        title="阶段一｜多源异构数据采集与预处理：三通道波形（原始/处理后对比）",
+        height=720,
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0.5, xanchor="center"),
+        margin=dict(l=90, r=20, t=60, b=40),
+    )
+    return fig
+
+
+def build_wear_position_figure(wear_um: float) -> go.Figure:
+    """阶段四（CSV 单窗口）：预测磨损量定位图 —— 磨损刻度 + 100/200 μm 阈值 + 预测点。"""
+    ymax = max(250.0, float(wear_um) * 1.25)
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=[wear_um], y=[0.5], mode="markers",
+        marker={"size": 16, "color": "#c24135", "symbol": "diamond",
+                "line": {"color": "white", "width": 2}},
+        name="本次预测磨损",
+        hovertemplate=f"预测磨损 {wear_um:.2f} μm<extra></extra>",
+    ))
+    for y, color, label in (
+        (100.0, "#b48805", "100 μm 阈值"),
+        (RAPID_WEAR_THRESHOLD_UM, "#b42318", "200 μm 停用阈值"),
+    ):
+        fig.add_vline(x=y, line_dash="dot", line_color=color, line_width=1.5)
+        fig.add_annotation(x=y, y=0.98, text=label, showarrow=False,
+                           xanchor="center", font={"color": color, "size": 12})
+    fig.update_xaxes(title_text="磨损量 / μm", range=[0, ymax], dtick=25)
+    fig.update_yaxes(visible=False, range=[0, 1])
+    fig.update_layout(
+        title="阶段四｜磨损定位：本次预测 vs 磨损阈值"
+              "（单窗口样本无历史轨迹，故不以生命周期曲线呈现）",
+        height=260,
+        margin=dict(l=70, r=30, t=60, b=50),
+        template="plotly_white",
+    )
+    return fig
 
 
 def run_pipeline(file_obj, start_s, end_s, normalize, apply_filter, cutoff_hz):
@@ -561,43 +668,18 @@ def run_pipeline(file_obj, start_s, end_s, normalize, apply_filter, cutoff_hz):
     if normalize:
         processed = zscore_normalize(processed)
 
-    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.07)
     show_processed = normalize or apply_filter
-    for row, col in enumerate(SIGNAL_LABELS, start=1):
-        fig.add_trace(
-            go.Scatter(
-                x=win["timestamp"], y=win[col], mode="lines",
-                name=f"{SIGNAL_LABELS[col]} - 原始", legendgroup=col,
-            ),
-            row=row, col=1,
-        )
-        if show_processed:
-            fig.add_trace(
-                go.Scatter(
-                    x=processed["timestamp"], y=processed[col], mode="lines",
-                    name=f"{SIGNAL_LABELS[col]} - 处理后", legendgroup=col,
-                    line={"dash": "dot"},
-                ),
-                row=row, col=1,
-            )
-        fig.update_yaxes(title_text=SIGNAL_LABELS[col], row=row, col=1)
-    fig.update_layout(
-        title="三路传感器窗口波形（原始/处理后对比）",
-        height=650,
-        legend=dict(orientation="h"),
-        margin=dict(l=40, r=20, t=55, b=40),
-    )
-    fig.update_xaxes(title_text="时间 / s", row=3, col=1)
+    fig = build_stage1_waveform_figure(win, processed if show_processed else None)
 
     sensor_features = [extract_basic_features(processed, columns=[col]) for col in SIGNAL_LABELS]
     feats = feature_concatenation(*sensor_features)
-    # 真模型推理：按 PHM2010 定义在原始窗口上提取 12 特征（滤波/归一化只影响波形展示，
-    # 不改变特征分布），用已训练的 GBDT 预测磨损量。
-    phm_features, channel_warnings = extract_phm2010_features(win)
+    # 真模型推理：按 27 维主口径在原始窗口上提取特征（力/振动/AE 各 9 维，
+    # 与训练一致；滤波/归一化只影响波形展示），用已训练的 GBDT 预测磨损量。
+    phm_features, channel_warnings = extract_features_27dim(win)
     phm_pred = predict_phm2010(phm_features, MODEL_ARTIFACT)
     margin_um = max(0.0, RAPID_WEAR_THRESHOLD_UM - phm_pred["wear_um"])
     channel_note = (
-        "通道：4通道（force_x/force_y/vib_x/vib_y），特征与 PHM2010 训练分布一致"
+        "通道：4通道（force_x/force_y/vib_x/vib_y + ae），特征与训练分布一致"
         if not channel_warnings else "通道提示：" + "；".join(channel_warnings)
     )
     summary = (
@@ -608,93 +690,156 @@ def run_pipeline(file_obj, start_s, end_s, normalize, apply_filter, cutoff_hz):
         f"有效窗口样本：{len(win)}\n"
         f"预处理：滤波={'是' if apply_filter else '否'}，归一化={'是' if normalize else '否'}\n"
         f"融合：基础特征 27 维 = 力/振动/AE 三通道各 9 维（特征级拼接，见下方表格）；"
-        f"真模型输入 12 维 = 力+振动（不含 AE）\n"
+        f"真模型输入同为 27 维（自算主口径，含 AE）\n"
         f"真模型推理：{phm_pred['wear_um']:.2f} μm ({phm_pred['vb_mm']:.4f} mm)，"
         f"阶段 {phm_pred['wear_stage']}\n"
         f"{_stage_comparison_note(phm_pred)}"
-        f"模型：{phm_pred['model_name']}（PHM2010 训练，迁移到本窗口）\n"
+        f"模型：{phm_pred['model_name']}（PHM2010 原始波形自算 27 维特征训练）\n"
         f"距离停用阈值({RAPID_WEAR_THRESHOLD_UM:.0f} μm)余量：{margin_um:.2f} μm\n"
         f"{channel_note}\n"
         f"说明：上传数据为合成/自采时，预测为 PHM2010 模型的迁移估计，"
         f"跨平台泛化需在自有实验数据上重新标定。"
     )
     display_feats = feats.rename(columns=BASIC_FEATURE_LABELS)
-    display_phm = phm_features.rename(columns=FEATURE_LABELS)
-    return fig, display_feats.round(5), display_phm.round(6), summary
+    display_phm = phm_features.rename(columns=FEATURE_COLUMNS_27DIM_LABELS)
+    return fig, display_feats.round(5), display_phm.round(6), summary, float(phm_pred["wear_um"])
 
 
 def safe_run_pipeline(*args):
     try:
         return run_pipeline(*args)
     except (ValueError, FileNotFoundError, TypeError) as exc:
-        return None, pd.DataFrame(), pd.DataFrame(), f"输入或处理失败：{exc}"
+        return None, pd.DataFrame(), pd.DataFrame(), f"输入或处理失败：{exc}", 0.0
+
+
+def run_unified_pipeline(
+    source: str,
+    cutter: str,
+    cut: int,
+    file_obj,
+    start_s: float,
+    end_s: float,
+    normalize: bool,
+    apply_filter: bool,
+    cutoff_hz: float,
+):
+    """统一四阶段流水线：数据接入 → 波形(阶段一) → 特征/融合(阶段二)
+    → 状态/预测(阶段三) → 生命周期可视化(阶段四)。
+
+    输出统一为：(波形图, 27维特征表, 预测摘要, 生命周期/磨损定位图, 特征重要性)。
+    PHM2010：波形为该刀具该切次的原始高频波形，生命周期为完整趋势曲线；
+    上传 CSV：波形为窗口波形，生命周期为磨损定位图（单窗口样本）。
+    """
+    if source == "PHM2010 内置数据":
+        wave_fig = build_stage1_waveform_figure(_load_phm_waveform(cutter, int(cut)))
+        trend, importance, summary, feature_table = safe_run_ai_pipeline(cutter, cut)
+        return wave_fig, feature_table, summary, trend, importance
+    wave_fig, _feats, phm_features, summary, wear_um = run_pipeline(
+        file_obj, start_s, end_s, normalize, apply_filter, cutoff_hz,
+    )
+    position_fig = build_wear_position_figure(wear_um)
+    return wave_fig, phm_features, summary, position_fig, _build_importance_figure()
+
+
+def safe_run_unified(*args):
+    try:
+        return run_unified_pipeline(*args)
+    except (ValueError, FileNotFoundError, TypeError) as exc:
+        return None, pd.DataFrame(), f"统一分析失败：{exc}", None, None
+
+
+def _toggle_source_controls(source: str):
+    """按数据来源动态显隐控件，避免显示对当前来源无效的控件。"""
+    is_phm = source == "PHM2010 内置数据"
+    return (
+        gr.update(visible=is_phm),      # cutter 刀具编号
+        gr.update(visible=is_phm),      # cut 切削次数滑块
+        gr.update(visible=not is_phm),  # file_in 上传CSV
+        gr.update(visible=not is_phm),  # start 窗口起点
+        gr.update(visible=not is_phm),  # end 窗口终点
+        gr.update(visible=not is_phm),  # normalize 归一化
+        gr.update(visible=not is_phm),  # apply_filter 低通滤波
+        gr.update(visible=not is_phm),  # cutoff 截止频率
+        gr.update(visible=is_phm),      # phm_preprocess 内置数据处理步骤（只读）
+    )
 
 
 with gr.Blocks(title="刀具磨损 AI 监测系统 V1.0") as demo:
-    gr.Markdown("# 刀具磨损 AI 监测系统 V1.0\nPHM2010 真实数据、跨刀具验证、磨损回归与状态可视化。")
-    with gr.Tabs():
-        with gr.Tab("真实数据 AI 监测"):
-            gr.Markdown(
-                "### 数据融合说明（当前实现）\n"
-                "PHM2010 主链路采用**特征级融合**：模型输入为力+振动双通道的 12 个跨通道统计量"
-                "（`vib_x_std`、`force_x_p2p`、`force_y_mean` 等），由 Gradient Boosting 联合建模。"
-                "磨损阶段在结果中**并列展示分类器(ExtraTrees)与阈值规则**的对照"
-                "（留一验证准确率：阈值规则 80.6% > 分类器 73.1%，当前采用阈值规则）。"
-                "**声发射(AE)通道暂未进入模型输入**；数据级融合、决策级融合属后续研究阶段。"
-            )
-            with gr.Row():
-                cutter = gr.Dropdown(choices=["c1", "c4", "c6"], value="c1", label="刀具编号")
-                cut = gr.Slider(
-                    minimum=1, maximum=MAX_PROJECTION_CUT, step=1, value=1,
-                    label="切削次数（1–315真实，316–600趋势外推）",
-                )
-            ai_run_btn = gr.Button("运行真实模型推理", variant="primary")
-            trend_plot = gr.Plot(label="磨损趋势")
-            importance_plot = gr.Plot(label="模型解释")
-            ai_summary = gr.Textbox(label="AI 监测结果", lines=10, interactive=False)
-            ai_features = gr.Dataframe(label="当前真实样本特征", interactive=False)
-            ai_run_btn.click(
-                safe_run_ai_pipeline,
-                inputs=[cutter, cut],
-                outputs=[trend_plot, importance_plot, ai_summary, ai_features],
-            )
-            demo.load(
-                safe_run_ai_pipeline,
-                inputs=[cutter, cut],
-                outputs=[trend_plot, importance_plot, ai_summary, ai_features],
-            )
+    gr.Markdown(
+        "# 刀具磨损 AI 监测系统 V1.0\n"
+        "统一四阶段流水线：**数据接入 → 波形(阶段一) → 特征/融合(阶段二) → "
+        "状态/预测(阶段三) → 生命周期可视化(阶段四)**，PHM2010 内置数据与上传 CSV 同一套流程。"
+    )
+    with gr.Row():
+        source = gr.Radio(
+            ["PHM2010 内置数据", "上传同步 CSV"], value="PHM2010 内置数据",
+            label="数据来源（阶段零：数据接入）",
+        )
+    with gr.Row():
+        cutter = gr.Dropdown(choices=["c1", "c4", "c6"], value="c1", label="刀具编号（PHM2010，c1/c4/c6）")
+        with gr.Column():
+            file_in = gr.File(label="上传同步CSV（留空使用内置示例）", file_types=[".csv"], type="filepath")
+            start = gr.Number(value=0.0, label="窗口起点 / s")
+            end = gr.Number(value=1.0, label="窗口终点 / s")
+            normalize = gr.Checkbox(value=False, label="进行 Z-score 归一化")
+            apply_filter = gr.Checkbox(value=False, label="应用 Butterworth 低通滤波")
+            cutoff = gr.Number(value=200.0, label="低通截止频率 / Hz")
+    # PHM2010 内置数据的处理步骤（训练流程固定，只读展示，仿 CSV 勾选样式）
+    with gr.Column(visible=True) as phm_preprocess:
+        gr.Markdown("### PHM2010 数据处理步骤（训练流程内置，只读）")
+        phm_check_validation = gr.Checkbox(value=True, label="数据校验（字段 / 类型 / 异常检查）", interactive=False)
+        phm_check_window = gr.Checkbox(value=True, label="时间窗口切片（按切削次数整段选取）", interactive=False)
+        phm_check_filter = gr.Checkbox(value=True, label="Butterworth 低通滤波（4 阶，200 Hz）", interactive=False)
+        phm_check_norm = gr.Checkbox(value=True, label="Z-score 归一化", interactive=False)
+        phm_check_features = gr.Checkbox(value=True, label="特征提取（27 维：时域 + 频域 × 力/振动/声发射）", interactive=False)
+    run_btn = gr.Button("运行四阶段分析", variant="primary")
 
-        with gr.Tab("原始 CSV 波形诊断"):
-            gr.Markdown(
-                "### 模块用途\n"
-                "本页是**原始传感器信号入口**（对应任务书第一阶段：信号预处理 + 时域/频域特征；"
-                "第四阶段：波形可视化）。上传自采高频 CSV（至少含 `timestamp/force/vibration/ae`，"
-                "建议含 `force_x/force_y/vib_x/vib_y` 分量）即可预览波形、提取融合特征并做真模型推理。\n"
-                "### 数据融合方式（当前实现）\n"
-                "- **特征级拼接**：力/振动/AE 三通道各提取 9 个时域+频域特征 → 27 维融合特征"
-                "（下方『基础特征』表按通道分组展示）。\n"
-                "- **真模型输入**：按 PHM2010 定义提取 12 维跨通道统计量（**力+振动，不含 AE**），"
-                "由已训练的 GBDT 预测磨损量（迁移推理）。\n"
-                "- 数据级融合、决策级融合暂未实现（属后续研究阶段）。"
-            )
-            with gr.Row():
-                file_in = gr.File(label="上传同步CSV（可留空使用内置示例）", file_types=[".csv"], type="filepath")
-                with gr.Column():
-                    start = gr.Number(value=0.0, label="窗口起点 / s")
-                    end = gr.Number(value=1.0, label="窗口终点 / s")
-                    normalize = gr.Checkbox(value=False, label="进行 Z-score 归一化")
-                    apply_filter = gr.Checkbox(value=False, label="应用 Butterworth 低通滤波")
-                    cutoff = gr.Number(value=200.0, label="低通截止频率 / Hz")
-                    run_btn = gr.Button("运行波形诊断")
-            plot = gr.Plot(label="波形")
-            feat_table = gr.Dataframe(label="基础特征（27维融合：切削力/振动/声发射 各9维）", interactive=False)
-            phm_feat_table = gr.Dataframe(label="PHM2010同款特征（12维，力+振动，真模型输入）", interactive=False)
-            summary = gr.Textbox(label="运行摘要", lines=12, interactive=False)
-            run_btn.click(
-                safe_run_pipeline,
-                inputs=[file_in, start, end, normalize, apply_filter, cutoff],
-                outputs=[plot, feat_table, phm_feat_table, summary],
-            )
+    gr.Markdown("## 阶段一｜多源异构数据采集与预处理：三通道波形\n"
+                "力/振动/声发射三通道（原始 vs 处理后对比）；**电流/功率、刀具图像【待接入】**，不编造数据。")
+    wave_plot = gr.Plot(label="阶段一｜三通道波形")
+
+    gr.Markdown("## 切削次数调节（PHM2010）\n"
+                "1–315 为真实数据区间，316–600 为趋势外推区间；拖动滑块后点下方按钮，"
+                "波形与生命周期曲线上的当前点将同步更新到所选切削次数。")
+    with gr.Row():
+        cut = gr.Slider(
+            minimum=1, maximum=MAX_PROJECTION_CUT, step=1, value=1,
+            label="切削次数（第几次切削）",
+        )
+        update_btn = gr.Button("更新曲线（应用当前切削次数）", variant="secondary")
+
+    gr.Markdown("## 阶段二｜多源异构融合：27 维特征（特征级拼接）\n"
+                "力/振动/声发射 各 9 维（时域 7：均值/标准差/RMS/峰值/峰峰值/偏度/峭度；"
+                "频域 2：主频/谱能量），特征定义与模型训练固定一致（PHM2010 内置数据只读展示）。")
+    features = gr.Dataframe(label="27维特征（真模型输入）", interactive=False)
+
+    gr.Markdown("## 阶段三｜磨损状态识别与预测：磨损量 / 阶段 / 剩余寿命")
+    summary = gr.Textbox(label="预测结果摘要", lines=14, interactive=False)
+
+    gr.Markdown("## 阶段四｜全生命周期可视化\n"
+                "**PHM2010 内置数据**：完整生命周期曲线（观测 + AI 预测 + 阈值线 + 停用点）——"
+                "因为有逐次切削的历史轨迹。\n"
+                "**上传 CSV**：显示「磨损定位图」而非生命周期曲线——单窗口样本只有一次测量、"
+                "没有「切削次数→磨损」的历史轨迹，故以磨损量刻度定位本次预测值（离停用阈值多远）。"
+                "如需 CSV 也画演进曲线，需数据自带磨损标签（方案 A）。")
+    lifecycle_plot = gr.Plot(label="阶段四｜生命周期 / 磨损定位")
+    importance_plot = gr.Plot(label="模型解释（特征重要性）")
+
+    inputs = [source, cutter, cut, file_in, start, end, normalize, apply_filter, cutoff]
+    outputs = [wave_plot, features, summary, lifecycle_plot, importance_plot]
+    # 按数据来源动态显隐：PHM 只留 刀具+切削次数+只读处理步骤，CSV 只留 上传/预处理
+    toggle_outputs = [cutter, cut, file_in, start, end, normalize, apply_filter, cutoff, phm_preprocess]
+    source.change(_toggle_source_controls, inputs=source, outputs=toggle_outputs)
+    demo.load(_toggle_source_controls, inputs=source, outputs=toggle_outputs)
+    run_btn.click(safe_run_unified, inputs=inputs, outputs=outputs)
+    # 切削次数更新按钮：点击后用当前滑块值重跑流水线（波形、曲线当前点、预测同步更新）
+    update_btn.click(safe_run_unified, inputs=inputs, outputs=outputs)
+    demo.load(
+        safe_run_unified,
+        inputs=[gr.State("PHM2010 内置数据"), cutter, cut, gr.State(None), start, end,
+                normalize, apply_filter, cutoff],
+        outputs=outputs,
+    )
 
 if __name__ == "__main__":
     server_port = int(os.environ.get("TOOL_WEAR_PORT", "7860"))

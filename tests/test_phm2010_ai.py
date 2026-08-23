@@ -12,26 +12,33 @@ from src.phm2010 import (
     FEATURE_LABELS,
     FIELD_LABELS,
     build_wear_projection,
+    load_feature_dataset,
     load_phm2010_features,
 )
+from src.phm2010_features import FEATURE_COLUMNS_27DIM
 
 
 class PHM2010AITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = Path(__file__).resolve().parents[1]
-        cls.data = load_phm2010_features(cls.root / "data" / "phm2010" / "train_features.csv")
+        cls.data = load_feature_dataset(
+            cls.root / "data" / "phm2010" / "train_features_27dim.csv",
+            FEATURE_COLUMNS_27DIM,
+        )
         cls.artifact = load_model_artifact(cls.root / "models" / "phm2010_wear_regressor.joblib")
         cls.metrics = json.loads((cls.root / "reports" / "phm2010_metrics.json").read_text(encoding="utf-8"))
 
     def test_real_dataset_shape_and_groups(self):
         self.assertEqual(self.data.shape[0], 945)
         self.assertEqual(self.data["cutter"].value_counts().to_dict(), {"c1": 315, "c4": 315, "c6": 315})
-        self.assertEqual(len(FEATURE_COLUMNS), 12)
-        self.assertTrue(np.isfinite(self.data[FEATURE_COLUMNS].to_numpy()).all())
+        self.assertEqual(len(FEATURE_COLUMNS_27DIM), 27)
+        self.assertTrue(np.isfinite(self.data[FEATURE_COLUMNS_27DIM].to_numpy()).all())
 
     def test_artifact_and_prediction(self):
-        self.assertEqual(self.artifact["feature_columns"], FEATURE_COLUMNS)
+        # 主口径已切换为自算 27 维特征
+        self.assertEqual(self.artifact["feature_columns"], FEATURE_COLUMNS_27DIM)
+        self.assertEqual(self.artifact["feature_set"], "27dim")
         result = predict_phm2010(self.data.iloc[[0]], self.artifact)
         self.assertTrue(np.isfinite(result["wear_um"]))
         self.assertIn(result["wear_stage"], {"初期磨损", "正常磨损", "急剧磨损"})
@@ -48,7 +55,7 @@ class PHM2010AITests(unittest.TestCase):
             self.artifact["stage_accuracy"]["classifier"],
         )
         self.assertEqual(
-            self.artifact["experiment_config"]["features"], FEATURE_COLUMNS,
+            self.artifact["experiment_config"]["features"], FEATURE_COLUMNS_27DIM,
         )
         self.assertEqual(self.artifact["experiment_config"]["random_seed"], 42)
 

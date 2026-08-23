@@ -23,14 +23,16 @@
 
 - 数据集：PHM2010 CNC 铣削刀具磨损任务。
 - 数据规模：`c1/c4/c6` 三把训练刀具，每把 315 次切削，共 945 个真实样本。
-- 输入：12 个从切削力和振动信号提取的统计特征。
+- 特征（主口径，2026-08-20 起）：**27 维自算特征**，由 PHM2010 原始高频波形计算（力/振动/声发射三通道各 9 维），构建脚本见 `scripts/build_phm2010_27dim.py`（原始数据放 `data/phm2010/c1,c4,c6`）。
 - 标签：每次切削的最大后刀面磨损，单位 μm。
 - 验证：留一刀具交叉验证，不把同一把刀随机拆到训练和测试中。
 - 防泄漏：`cut` 只用于趋势展示，不作为模型输入。
 
-当前结果：Gradient Boosting 总体 MAE `14.19 μm`，RMSE `19.33 μm`，R² `0.778`，阶段准确率 `80.6%`（阈值规则）。
+当前结果（27 维主口径，Gradient Boosting）：MAE `14.88 μm`，RMSE `20.53 μm`，R² `0.750`，阶段准确率 `78.2%`（c1 90.5% / c4 75.2% / c6 68.9%）。
 
-磨损阶段研究结论：学习型分类器实验（ExtraTrees 留一验证 73.1%）未超越阈值规则（80.6%），界面沿用阈值规则，分类器保留为研究基线（记录于 `reports/phm2010_metrics.json` 的 `stage_classifier_validation`）。
+口径对比（同协议留一刀具）：12 维第三方特征 MAE 14.20/阶段 80.6% vs 自算 27 维 MAE 14.88/阶段 78.2% vs 自算 18 维（剔除 AE）MAE 14.71/阶段 80.3%——详见 `reports/compare_12dim_27dim.json`。结论：自算特征与官方特征总体相当（全链路闭环成立），AE 特征对模型无额外增益；自算特征跨刀泛化 c1 更优、c6 偏弱（如实记录）。
+
+磨损阶段研究结论：学习型分类器实验（ExtraTrees 留一验证 71.5%）未超越阈值规则（78.2%），界面沿用阈值规则，分类器保留为研究基线；序数分类（Frank & Hall 分解）73.3% 较扁平分类有微弱提升（详见 `reports/improvements_metrics.json`）。
 
 ## 3. 一键运行
 
@@ -42,7 +44,7 @@ Windows：
 run_windows.bat
 ```
 
-Windows 启动器会自动使用名为 `tool_wear_monitor` 的 Conda 环境，检查依赖、数据和模型，并打开 `http://127.0.0.1:7860`。日常启动不会重复安装依赖或重新训练；只有缺少相应产物时才会自动生成。可用 `run_windows.bat --check` 仅执行启动前自检。
+Windows 启动器会自动使用名为 `tool_wear_monitor` 的 Conda 环境，检查依赖、数据和模型，并打开 `http://127.0.0.1:7860`。日常启动不会重复安装依赖或重新训练；只有缺少相应产物时才会自动生成。可用 `run_windows.bat --check` 仅执行启动前自检；`run_windows.bat --test` 运行完整测试套件后退出。
 
 手动运行：
 
@@ -74,7 +76,8 @@ python app.py
 
 ## 5. 关键产物
 
-- `data/phm2010/train_features.csv`：真实特征与磨损标签。
+- `data/phm2010/train_features.csv`：真实特征与磨损标签（12 维第三方口径，历史基线）。
+- `data/phm2010/train_features_27dim.csv`：自算 27 维主口径数据集（原始波形构建，脚本 `scripts/build_phm2010_27dim.py`）。
 - `data/phm2010/SOURCE.md`：数据来源和约束。
 - `models/phm2010_wear_regressor.joblib`：最终模型包。
 - `reports/phm2010_metrics.json`：候选模型和逐刀具指标。

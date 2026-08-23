@@ -68,6 +68,35 @@ def load_phm2010_features(path: str | Path) -> pd.DataFrame:
     return df.sort_values(["cutter", "cut"]).reset_index(drop=True)
 
 
+def load_feature_dataset(
+    path: str | Path,
+    feature_columns: list[str],
+    meta_columns: tuple[str, ...] = META_COLUMNS,
+) -> pd.DataFrame:
+    """Generic loader for a feature dataset with arbitrary feature columns.
+
+    Used by the 27-dim main pipeline (``train_features_27dim.csv``) while the
+    12-dim legacy file keeps ``load_phm2010_features``.
+    """
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"Feature file not found: {path}")
+    df = pd.read_csv(path)
+    required = set(feature_columns) | set(meta_columns)
+    missing = required.difference(df.columns)
+    if missing:
+        raise ValueError(f"Feature file is missing columns: {sorted(missing)}")
+    df = df.copy()
+    for col in list(feature_columns) + ["cut", "max_wear"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    if df[list(feature_columns) + ["cut", "max_wear"]].isna().any().any():
+        raise ValueError("Feature file contains invalid numeric values")
+    df["cutter"] = df["cutter"].astype(str)
+    if df.duplicated(["cutter", "cut"]).any():
+        raise ValueError("Feature file contains duplicate cutter/cut rows")
+    return df.sort_values(["cutter", "cut"]).reset_index(drop=True)
+
+
 def wear_stage(wear_um: float) -> str:
     if wear_um < 100.0:
         return "初期磨损"
